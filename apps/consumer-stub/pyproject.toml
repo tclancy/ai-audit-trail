@@ -12,6 +12,7 @@ dependencies = ["audittrail-log==0.0.0"]
 
 [project.scripts]
 consumer-stub = "consumer_stub:main"
+consumer-stub-deliveries = "consumer_stub:deliveries_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/consumer_stub"]

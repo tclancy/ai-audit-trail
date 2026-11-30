@@ -1,0 +1,40 @@
+# The M1 demo (`make scenes`), layered on compose.yml. Each service is one role from
+# demo/demo.sh and mounts only what that role may reach: the agent mounts neither the log nor
+# the oracle volume, the oracle's owner sees nothing else, and only the disk role can write
+# the log. The gate reads the oracle from a volume here, read-only, so that its owner can
+# take it away. These are mounts, not a security boundary (SPEC §9.4); the explicit
+# networks of SPEC §9.2 arrive in M5.
+services:
+  gate-stub:
+    environment:
+      GATE_ORACLE: /oracle/oracle.json
+    volumes:
+      - oracle:/oracle:ro
+
+  agent:
+    image: ai-audit-trail/skeleton:local
+    entrypoint: ["sh", "/app/demo/demo.sh"]
+    environment:
+      GATE_HOST: gate-stub
+      GATE_PORT: "8080"
+      CONSUMER_KEYRING: /keyring/keyring.json
+      CONSUMER_APP: skeleton-app
+      CONSUMER_LOG_ID: skeleton
+    volumes:
+      - keyring:/keyring:ro
+
+  disk:
+    image: ai-audit-trail/skeleton:local
+    entrypoint: ["sh", "/app/demo/demo.sh"]
+    volumes:
+      - log:/log
+      - keyring:/keyring:ro
+
+  oracle-owner:
+    image: ai-audit-trail/skeleton:local
+    entrypoint: ["sh", "/app/demo/demo.sh"]
+    volumes:
+      - oracle:/oracle
+
+volumes:
+  oracle: {}

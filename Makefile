@@ -1,5 +1,5 @@
 # Targets expect .venv/bin first on PATH, created by `uv sync` (see README).
-.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton demo vectors vectors-test
+.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton scenes demo vectors vectors-test
 
 check: hooks-installed lint types docs test grep mutations
 
@@ -90,6 +90,21 @@ skeleton:
 	  && $(COMPOSE) run --rm --no-deps consumer-stub \
 	  && $(COMPOSE) run --rm --no-deps verifier; rc=$$?; \
 	  $(COMPOSE) down --volumes; exit $$rc
+
+# M1 demo, five scenes (demo/demo.sh). The gate boots with no oracle file; then each step
+# runs in a container holding only its own role's mounts (deploy/compose.scenes.yml). The
+# first step that sees an outcome other than the expected one is the exit code.
+SCENES = $(COMPOSE) -f deploy/compose.scenes.yml
+SCENE = $(SCENES) run --rm --no-deps
+scenes:
+	$(SCENES) down --volumes --remove-orphans
+	$(SCENES) up --build --detach --wait gate-stub \
+	  && $(SCENE) oracle-owner oracle-up \
+	  && $(SCENE) agent agent \
+	  && $(SCENE) disk disk \
+	  && $(SCENE) oracle-owner oracle-down \
+	  && $(SCENE) agent agent-oracle-down; rc=$$?; \
+	  $(SCENES) down --volumes; exit $$rc
 
 demo:       # M5
 	docker compose -f deploy/compose.yml -f deploy/compose.demo.yml up --abort-on-container-exit --exit-code-from verifier

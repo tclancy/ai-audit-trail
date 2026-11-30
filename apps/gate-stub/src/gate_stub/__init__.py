@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """gate-stub: the minimal reference gate of the M1 walking skeleton (SPEC §2 "Gate", §9.1).
 
-Takes a cart over HTTP, consults an in-process oracle table, writes one decision record
-through `audittrail.Log`, and answers with the line it wrote. There is no answer that is not
-a logged line (I10): a log that refuses is a 503 with an empty body. The oracle is a fixed
-table until the oracle stub arrives in M5. Development only: the signer is a `SoftwareSigner`
-from a seed drawn at start-up, and the matching keyring is written out for the consumer and
-the verifier; Vault and the `init` service replace both in M3.
+Takes a cart over HTTP, consults the oracle, writes one decision record through
+`audittrail.Log`, and answers with the line it wrote. There is no answer that is not a
+logged line (I10): a log that refuses is a 503 with an empty body. The oracle is a file read
+on every request until the oracle stub arrives in M5; a file the gate cannot read strictly
+is the oracle being down, and every cart is then rejected. Development only: the signer is
+a `SoftwareSigner` from a seed drawn at start-up, and the matching keyring is written out
+for the consumer and the verifier; Vault and the `init` service replace both in M3.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import stat
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,8 +32,8 @@ ACTOR = "spiffe://skeleton.local/agent"
 """The caller identity the skeleton attributes requests to; a real gate reads it off the channel."""
 MODEL_ID = "stub-model"
 KID = "gate-dev-1"
-ORACLE: dict[str, int] = {"acct-1": 100}
-"""What the oracle knows: the amount each account is allowed. M1 stand-in for the oracle stub."""
+MAX_ORACLE_BYTES = 65536
+"""An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
 """Requests longer than this are not read; a cart line is bounded like a record line."""
 
@@ -48,9 +50,10 @@ POLICY_HASH = _sha256(b"gate-stub-policy")
 class Gate:
     """One gate process over one `Log`. Decides nothing it does not log."""
 
-    def __init__(self, log: Log) -> None:
-        """Hold the open log; `open_gate` is the normal way in."""
+    def __init__(self, log: Log, oracle_path: Path) -> None:
+        """Hold the open log and where the oracle file is; `open_gate` is the normal way in."""
         self._log = log
+        self._oracle_path = oracle_path
 
     def decide(self, body: bytes) -> bytes:
         """Log one decision for the request bytes and return the line written, without newline.
@@ -58,22 +61,67 @@ class Gate:
         Raises `LogUnavailable` instead of answering when the log refuses; never returns a
         line that is not on disk. Reads nothing from the body but its bytes.
         """
-        return self._log.record(_decision(body)).line
+        return self._log.record(_decision(body, self._oracle_path)).line
 
 
-def _decision(body: bytes) -> DecisionFields:
+def _regular_file_bytes(path: Path) -> bytes:
+    """Return the bytes of the regular file at `path`, at most MAX_ORACLE_BYTES of them.
+
+    Raises `OSError` for anything that is not a regular file or is longer than the bound, and
+    `ValueError` for a path the operating system will not take. Opens without blocking, so a
+    pipe or a device at the path is refused and never waited on.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("the oracle path is not a regular file")
+        data = os.read(fd, MAX_ORACLE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_ORACLE_BYTES:
+        raise OSError("the oracle file is longer than the bound")
+    return data
+
+
+class OracleUnavailable(Exception):
+    """The oracle gave no answer the gate can use. The caller rejects the cart."""
+
+
+def _oracle_table(path: Path) -> dict[str, int]:
+    """Read the oracle file: one canonical JSON line mapping each account to its amount.
+
+    Raises `OracleUnavailable` when the file cannot be read, is not exactly one canonical
+    line, or holds a value that is not an integer. Keeps nothing between calls and has no
+    other table to fall back on.
+    """
+    try:
+        data = _regular_file_bytes(path)
+        table = parse_object(data.removesuffix(b"\n"))
+    except (OSError, ValueError, ParseError) as e:
+        raise OracleUnavailable(f"cannot read the oracle file: {e}") from e
+    if not data.endswith(b"\n") or any(type(amount) is not int for amount in table.values()):
+        raise OracleUnavailable("the oracle file is not one canonical line of integer amounts")
+    return table
+
+
+def _decision(body: bytes, oracle_path: Path) -> DecisionFields:
     """Parse the cart strictly, consult the oracle, and name the decision. Logs nothing.
 
-    A body that is not its own canonical form is a reject (`R_PARSE`); an account the oracle
-    does not know is a reject without consulting (`R_POLICY_DENY`); otherwise the cart is
-    approved only when its bytes equal the oracle's canonical answer. Does not normalize.
+    A body that is not its own canonical form is a reject (`R_PARSE`); an oracle that cannot
+    be read is a reject (`R_ORACLE_UNAVAILABLE`); an account the oracle does not know is a
+    reject (`R_POLICY_DENY`); otherwise the cart is approved only when its bytes equal the
+    oracle's canonical answer. Does not normalize.
     """
     try:
         cart = parse_object(body)
     except ParseError:
         return _fields(body, "not_consulted", ZERO_HASH, "reject", "R_PARSE")
+    try:
+        table = _oracle_table(oracle_path)
+    except OracleUnavailable:
+        return _fields(body, "unavailable", ZERO_HASH, "reject", "R_ORACLE_UNAVAILABLE")
     account = cart.get("account")
-    expected = ORACLE.get(account) if type(account) is str else None
+    expected = table.get(account) if type(account) is str else None
     if expected is None:
         return _fields(body, "not_consulted", ZERO_HASH, "reject", "R_POLICY_DENY")
     answer = canonical_bytes({"account": account, "amount": expected})
@@ -127,13 +175,14 @@ def write_dev_keyring(path: Path, kid: str, seed: bytes, log_id: str) -> None:
     Path(path).write_bytes(line + b"\n")
 
 
-def open_gate(directory: Path, keyring_path: Path, log_id: str) -> Gate:
+def open_gate(directory: Path, keyring_path: Path, log_id: str, oracle_path: Path) -> Gate:
     """Draw a dev seed, open the log (writing its boot record), write the keyring, return the gate.
 
     Refuses outside `AUDITTRAIL_DEV=1` because `SoftwareSigner` does. Refuses a directory that
     already holds a log for `log_id`: a per-boot key can only sign a log it started, and a
     second boot would leave lines no keyring verifies. Keeps no copy of the seed and writes
-    no keyring for a log that did not boot.
+    no keyring for a log that did not boot. Does not read `oracle_path`: the oracle is
+    consulted per request, so a gate can boot while its oracle is down.
     """
     if any(Path(directory).glob(f"{log_id}.*.jsonl")):
         raise LogUnavailable(f"a log for {log_id} exists; a dev gate boots from genesis only")
@@ -149,7 +198,7 @@ def open_gate(directory: Path, keyring_path: Path, log_id: str) -> Gate:
         policy_hash=POLICY_HASH,
     )
     write_dev_keyring(keyring_path, KID, seed, log_id)
-    return Gate(log)
+    return Gate(log, Path(oracle_path))
 
 
 class _Server(ThreadingHTTPServer):
@@ -212,12 +261,19 @@ def serve(gate: Gate, port: int) -> _Server:
 
 
 def main() -> int:
-    """Run the gate from GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID and GATE_PORT until killed.
+    """Run the gate from GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID, GATE_ORACLE and GATE_PORT.
+
+    Serves until killed.
 
     A missing variable is a `KeyError` and no gate. Does not daemonize or write a pid file.
     """
     env = os.environ
-    gate = open_gate(Path(env["GATE_LOG_DIR"]), Path(env["GATE_KEYRING"]), env["GATE_LOG_ID"])
+    gate = open_gate(
+        Path(env["GATE_LOG_DIR"]),
+        Path(env["GATE_KEYRING"]),
+        env["GATE_LOG_ID"],
+        Path(env["GATE_ORACLE"]),
+    )
     httpd = serve(gate, int(env["GATE_PORT"]))
     print(
         f"gate-stub: {env['GATE_LOG_ID']} on :{httpd.server_address[1]}",

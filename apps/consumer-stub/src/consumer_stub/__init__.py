@@ -2,7 +2,9 @@
 """consumer-stub: acts on a receipt only after `Approved.from_wire` (SPEC §6 rules 1–7).
 
 `scenario` is what `make skeleton` runs: fetch one receipt from the gate, act on it, then
-refuse the same receipt with one byte changed and refuse the replay. Acting is printing one
+refuse the same receipt with one byte changed and refuse the replay. `deliveries` is what
+`make scenes` runs: one process that takes receipts on its input for as long as the input
+lasts, so a replay meets the store that saw the first delivery. Acting is printing one
 line; the consumer's own append-only action log (rule 8) arrives in M4. Nothing here signs,
 writes the gate's log, or parses a receipt by any path but `from_wire`.
 """
@@ -14,11 +16,11 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from audittrail.approved import Approved, GateError, InMemorySeenStore
 from audittrail.keyring import Keyring
-from audittrail.record import canonical_bytes
+from audittrail.record import ParseError, canonical_bytes, parse_object
 
 
 class Cart:
@@ -137,6 +139,55 @@ def scenario(host: str, port: int, consumer: Consumer) -> int:
         _refuses(consumer, line, cart, "replayed"),
     ]
     return 0 if all(refused) else 1
+
+
+def _without_newline(line: bytes) -> bytes:
+    """Return `line` without its one trailing newline. Removes nothing else."""
+    return line[:-1] if line.endswith(b"\n") else line
+
+
+def _deliver(consumer: Consumer, line: bytes, cart_bytes: bytes) -> None:
+    """Act on `line` for the cart in `cart_bytes`, or print the one line saying why not.
+
+    The cart is parsed strictly: bytes that are not their own canonical form are refused
+    before any rule runs. Does not normalize the cart and does not catch anything but the
+    parser's refusal and the consumer's.
+    """
+    try:
+        cart = Cart(parse_object(cart_bytes))
+    except ParseError:
+        print("consumer-stub: refused: the cart is not canonical", flush=True)
+        return
+    try:
+        consumer.act(line, cart)
+    except GateError as e:
+        print(f"consumer-stub: refused: {e}", flush=True)
+
+
+def deliveries(consumer: Consumer, source: BinaryIO) -> None:
+    """Take deliveries from `source` until it ends, printing exactly one line for each.
+
+    A delivery is two lines: the receipt, then the cart's bytes. A stream that ends after a
+    receipt and before its cart is a `ValueError`. Opens no port and writes no file: what
+    the consumer has seen lives in this process and ends with it.
+    """
+    while line := source.readline():
+        cart_bytes = source.readline()
+        if not cart_bytes:
+            raise ValueError("the stream ended on a receipt with no cart")
+        _deliver(consumer, _without_newline(line), _without_newline(cart_bytes))
+
+
+def deliveries_main() -> int:
+    """Take deliveries on standard input, from CONSUMER_KEYRING, CONSUMER_APP, CONSUMER_LOG_ID.
+
+    Does not contact the gate. A missing variable is a `KeyError` and no run.
+    """
+    env = os.environ
+    keyring = Keyring.load(Path(env["CONSUMER_KEYRING"]))
+    consumer = Consumer(keyring, app=env["CONSUMER_APP"], log_id=env["CONSUMER_LOG_ID"])
+    deliveries(consumer, sys.stdin.buffer)
+    return 0
 
 
 def main() -> int:
