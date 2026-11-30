@@ -1,0 +1,21 @@
+diff --git a/apps/consumer-stub/src/consumer_stub/__init__.py b/apps/consumer-stub/src/consumer_stub/__init__.py
+index d0a18c0..64af7d9 100644
+--- a/apps/consumer-stub/src/consumer_stub/__init__.py
++++ b/apps/consumer-stub/src/consumer_stub/__init__.py
+@@ -12,6 +12,7 @@ writes the gate's log, or parses a receipt by any path but `from_wire`.
+ from __future__ import annotations
+ 
+ import http.client
++import json
+ import os
+ import sys
+ import time
+@@ -154,7 +155,7 @@ def _deliver(consumer: Consumer, line: bytes, cart_bytes: bytes) -> None:
+     parser's refusal and the consumer's.
+     """
+     try:
+-        cart = Cart(parse_object(cart_bytes))
++        cart = Cart(json.loads(cart_bytes))
+     except ParseError:
+         print("consumer-stub: refused: the cart is not canonical", flush=True)
+         return
