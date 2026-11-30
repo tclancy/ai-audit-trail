@@ -8,6 +8,7 @@ over HTTP.
 from __future__ import annotations
 
 import http.client
+import io
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,7 +18,7 @@ from audittrail.approved import Approved, GateError
 from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
 from audittrail.record import Record
-from consumer_stub import Cart, Consumer, fetch_receipt, scenario, tampered
+from consumer_stub import Cart, Consumer, deliveries, fetch_receipt, scenario, tampered
 from gate_stub import APP, Gate, open_gate, serve
 
 LOG_ID = "skeleton"
@@ -207,3 +208,91 @@ def test_a_consumer_for_another_log_refuses(gate: Gate, tmp_path: Path) -> None:
     other = Consumer(Keyring.load(tmp_path / "keyring.json"), app=APP, log_id="other-log")
     with pytest.raises(GateError, match="rule 3"):
         other.act(line, GOOD)
+
+
+OTHER = Cart({"account": "acct-1", "amount": 101})
+
+
+def _stream(*deliveries: tuple[bytes, bytes]) -> io.BytesIO:
+    """The bytes a delivery stream carries: a receipt line then a cart line, per delivery."""
+    return io.BytesIO(b"".join(line + b"\n" + cart + b"\n" for line, cart in deliveries))
+
+
+def _outcomes(capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The lines the consumer printed, in order."""
+    return capsys.readouterr().out.splitlines()
+
+
+def test_a_delivered_receipt_is_acted_on_and_says_so_in_one_line(
+    gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One delivery, one action, one printed line."""
+    line = gate.decide(GOOD.canonical_bytes())
+    deliveries(consumer, _stream((line, GOOD.canonical_bytes())))
+    assert consumer.actions == [line]
+    (outcome,) = _outcomes(capsys)
+    assert outcome.startswith("consumer-stub: acted on seq=1 ")
+
+
+def test_one_process_refuses_the_replay_and_the_other_cart(
+    gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Demo scene 3: the receipt acted on is refused again (rule 7), and for another cart (rule 5).
+
+    One line per delivery, in order, so the script reading them can tell which is which.
+    """
+    line = gate.decide(GOOD.canonical_bytes())
+    good, other = GOOD.canonical_bytes(), OTHER.canonical_bytes()
+    deliveries(consumer, _stream((line, good), (line, good), (line, other)))
+    assert consumer.actions == [line]
+    acted, replay, rebound = _outcomes(capsys)
+    assert acted.startswith("consumer-stub: acted on ")
+    assert replay == "consumer-stub: refused: rule 7: request_id already acted on"
+    assert rebound.startswith("consumer-stub: refused: rule 5")
+
+
+def test_a_refused_delivery_leaves_the_receipt_usable_for_its_own_cart(
+    gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refusal marks nothing as seen: the wrong cart first, then the right one still acts."""
+    line = gate.decide(GOOD.canonical_bytes())
+    deliveries(consumer, _stream((line, OTHER.canonical_bytes()), (line, GOOD.canonical_bytes())))
+    assert consumer.actions == [line]
+    assert len(_outcomes(capsys)) == 2
+
+
+@pytest.mark.parametrize(
+    "cart",
+    [
+        b'{"amount":100,"account":"acct-1"}',
+        b'{"account":"acct-1", "amount":100}',
+        b'{"account":"acct-1","amount":100.0}',
+        b'{"account":"acct-1","amount":100,"amount":100}',
+        b"not json",
+    ],
+)
+def test_a_cart_that_is_not_its_own_canonical_bytes_is_refused(
+    cart: bytes, gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The delivered cart bytes are never normalized: a re-ordered or re-spaced copy of the
+    cart the gate approved is refused before any rule runs, and nothing is acted on."""
+    line = gate.decide(GOOD.canonical_bytes())
+    deliveries(consumer, _stream((line, cart)))
+    assert consumer.actions == []
+    assert _outcomes(capsys) == ["consumer-stub: refused: the cart is not canonical"]
+
+
+def test_a_receipt_with_no_cart_line_stops_the_stream(gate: Gate, consumer: Consumer) -> None:
+    """A stream that ends between a receipt and its cart is an error, not a delivery."""
+    line = gate.decide(GOOD.canonical_bytes())
+    with pytest.raises(ValueError, match="no cart"):
+        deliveries(consumer, io.BytesIO(line + b"\n"))
+    assert consumer.actions == []
+
+
+def test_an_empty_stream_delivers_nothing(
+    consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """End of input before any delivery: no action and no line."""
+    deliveries(consumer, io.BytesIO(b""))
+    assert consumer.actions == [] and _outcomes(capsys) == []
