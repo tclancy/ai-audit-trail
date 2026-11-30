@@ -19,6 +19,7 @@ services:
       GATE_LOG_DIR: /log
       GATE_KEYRING: /keyring/keyring.json
       GATE_LOG_ID: skeleton
+      GATE_ORACLE: /app/deploy/oracle.json
       GATE_PORT: "8080"
     volumes:
       - log:/log

@@ -15,4 +15,5 @@ COPY pyproject.toml uv.lock ./
 COPY packages ./packages
 COPY apps ./apps
 COPY deploy/skeleton-verify.sh ./deploy/skeleton-verify.sh
+COPY deploy/oracle.json ./deploy/oracle.json
 RUN uv sync --locked --no-dev --all-packages --no-editable

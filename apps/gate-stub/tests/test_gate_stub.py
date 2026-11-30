@@ -20,6 +20,9 @@ from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
 from gate_stub import APP, MAX_BODY_BYTES, Gate, open_gate, serve
 
+ORACLE_FILE = b'{"acct-1":100}\n'
+"""The oracle file the tests start from: one canonical line, account to allowed amount."""
+
 
 def cart(account: str, amount: int) -> bytes:
     """The canonical bytes of a cart, as the consumer computes them."""
@@ -36,7 +39,10 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     """A gate with its log under tmp_path/log and its keyring at tmp_path/keyring.json."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
-    return open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton")
+    (tmp_path / "oracle.json").write_bytes(ORACLE_FILE)
+    return open_gate(
+        tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json"
+    )
 
 
 def test_a_matching_cart_is_approved_and_bound_to_its_bytes(gate: Gate) -> None:
@@ -133,7 +139,7 @@ def test_the_gate_cannot_open_outside_dev(tmp_path: Path, monkeypatch: pytest.Mo
     """Without `AUDITTRAIL_DEV=1` there is no signer and so no gate (I12)."""
     monkeypatch.delenv("AUDITTRAIL_DEV", raising=False)
     with pytest.raises(RuntimeError):
-        open_gate(tmp_path, tmp_path / "keyring.json", "skeleton")
+        open_gate(tmp_path, tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json")
 
 
 @pytest.fixture
@@ -211,8 +217,9 @@ def test_over_http_an_oversized_body_is_413_and_not_logged(
 
 
 def test_the_gate_writes_the_keyring_and_nothing_else_beside_it(gate: Gate, tmp_path: Path) -> None:
-    """The keyring's directory holds the keyring and the log directory only: no seed, no sidecar."""
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["keyring.json", "log"]
+    """Beside the oracle file the test put there, the keyring's directory holds the keyring and
+    the log directory only: no seed, no sidecar."""
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keyring.json", "log", "oracle.json"]
     assert sorted(p.name for p in (tmp_path / "log").iterdir()) == [
         "skeleton.0000000000000000.jsonl"
     ]
@@ -226,7 +233,7 @@ def test_a_second_gate_on_the_same_log_is_refused_and_leaves_the_keyring_alone(
     receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
     before = (tmp_path / "keyring.json").read_bytes()
     with pytest.raises(LogUnavailable, match="genesis only"):
-        open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton")
+        open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json")
     assert (tmp_path / "keyring.json").read_bytes() == before
     Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
     assert log_lines(tmp_path) == 2
@@ -238,5 +245,87 @@ def test_no_keyring_is_written_for_a_log_that_did_not_boot(
     """A directory the log cannot use is `LogUnavailable` and leaves no keyring behind."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     with pytest.raises(LogUnavailable):
-        open_gate(tmp_path / "missing", tmp_path / "keyring.json", "skeleton")
+        open_gate(
+            tmp_path / "missing", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json"
+        )
     assert not (tmp_path / "keyring.json").exists()
+
+
+def _decided(gate: Gate, body: bytes) -> tuple[str, str, str, str]:
+    """Decide `body` and return the record's decision, oracle, reason and oracle_ref."""
+    record = Record.from_line(gate.decide(body))
+    return record.decision, record.oracle, record.reason, record.oracle_ref
+
+
+UNAVAILABLE = ("reject", "unavailable", "R_ORACLE_UNAVAILABLE", ZERO_HASH)
+
+
+def test_a_missing_oracle_file_is_a_logged_reject(gate: Gate, tmp_path: Path) -> None:
+    """Oracle down: the cart that matched a moment ago is rejected, and the reject is on disk."""
+    (tmp_path / "oracle.json").unlink()
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+    report = verify(
+        sorted((tmp_path / "log").glob("*.jsonl")), load_keyring(tmp_path / "keyring.json")
+    )
+    assert report["first_failing_check"] is None and report["records"] == 2
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"\n",
+        b'{"acct-1": 100}\n',
+        b'{"acct-1":"100"}\n',
+        b'{"acct-1":true}\n',
+        b'{"acct-1":null}\n',
+        b'{"acct-1":100,"acct-2":"x"}\n',
+        b'{"acct-1":100}\n\n',
+        b'[["acct-1",100]]\n',
+        b"\xff\n",
+    ],
+)
+def test_an_oracle_file_that_is_not_a_canonical_table_is_unavailable(
+    content: bytes, gate: Gate, tmp_path: Path
+) -> None:
+    """A table the gate cannot read strictly is no table: nothing in it is believed."""
+    (tmp_path / "oracle.json").write_bytes(content)
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_a_directory_where_the_oracle_file_should_be_is_unavailable(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """An unreadable path of any kind is the oracle being down."""
+    (tmp_path / "oracle.json").unlink()
+    (tmp_path / "oracle.json").mkdir()
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_three_carts_with_the_oracle_down_are_three_rejects_and_no_approval(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """Demo scene 5."""
+    (tmp_path / "oracle.json").unlink()
+    decisions = [_decided(gate, cart("acct-1", 100)) for _ in range(3)]
+    assert decisions == [UNAVAILABLE] * 3
+
+
+def test_the_oracle_file_is_read_on_every_request(gate: Gate, tmp_path: Path) -> None:
+    """Down, back, changed: each decision follows the file as it is at that request."""
+    oracle = tmp_path / "oracle.json"
+    oracle.unlink()
+    assert _decided(gate, cart("acct-1", 100))[1] == "unavailable"
+    oracle.write_bytes(ORACLE_FILE)
+    assert _decided(gate, cart("acct-1", 100))[:2] == ("approve", "match")
+    oracle.write_bytes(b'{"acct-1":250}\n')
+    assert _decided(gate, cart("acct-1", 100))[:2] == ("reject", "mismatch")
+    assert _decided(gate, cart("acct-1", 250))[:2] == ("approve", "match")
+
+
+def test_a_cart_that_does_not_parse_is_rejected_without_reading_the_oracle(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """`R_PARSE` comes first: a body that is not a cart is not a question for the oracle."""
+    (tmp_path / "oracle.json").unlink()
+    assert _decided(gate, b"not a cart")[1:3] == ("not_consulted", "R_PARSE")

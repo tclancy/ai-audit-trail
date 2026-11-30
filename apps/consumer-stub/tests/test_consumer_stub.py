@@ -29,7 +29,8 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     """A gate with its log and keyring under tmp_path."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
-    return open_gate(tmp_path / "log", tmp_path / "keyring.json", LOG_ID)
+    (tmp_path / "oracle.json").write_bytes(b'{"acct-1":100}\n')
+    return open_gate(tmp_path / "log", tmp_path / "keyring.json", LOG_ID, tmp_path / "oracle.json")
 
 
 @pytest.fixture
