@@ -261,7 +261,7 @@ Rules 1–7 are enforced by `Approved.from_wire` in Python and are normative for
 | ID | Invariant | Pinning test | Mutation (`mutations/I*.diff`, applied in a throwaway checkout; suite must go red) |
 |---|---|---|---|
 | I1 | No `Approved` without a verifying, bound, fresh, unseen receipt | Each of §6 rules 1–7 violated individually → `GateError`, including `ts` more than `skew_s` ahead of `now` | remove the `cart_hash` comparison |
-| I2 | `record()` raises; never partial | unwritable path → `LogUnavailable`, no partial line; disk/memory head mismatch → raise | swap raise for return |
+| I2 | `record()` raises; never partial | unwritable path → `LogUnavailable`, no partial line; disk/memory head mismatch → raise; wall clock behind the head's `ts` → raise, for a `boot` record too, and no `ts` is ever adjusted | swap raise for return |
 | I3 | Strict schema and round-trip | negative vectors (§11) each exit 2 with the check number | skip the round-trip check |
 | I4 | Chain continuity and genesis | edit a byte → break at k+1; delete a line → seq gap; zero-hash prev at seq≠0 → fail; file set starting at seq 7 → exit 4 | accept zero-hash anywhere |
 | I5 | Heartbeat cadence and staleness | gap > 2×heartbeat_s → reported; log older than 2×heartbeat_s → `stale` | drop staleness |

@@ -589,6 +589,26 @@ def test_writes_resume_when_the_clock_catches_up_and_no_ts_was_clamped(
     ]
 
 
+def test_a_boot_on_an_existing_log_is_refused_while_the_clock_is_behind_its_head(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC §4 says every write: a restarted gate whose clock is behind the head on disk
+    gets no boot record and no `Log`, and the file is untouched. Level with the head, it boots."""
+    import audittrail.log as log_module
+
+    open_log(tmp_path, signer)
+    before = lines_of(tmp_path)
+    head_ts = Record.from_line(before[-1]).ts
+    monkeypatch.setattr(log_module, "_ts_now", lambda: _ms_from(head_ts, -1))
+    with pytest.raises(LogUnavailable, match="wall clock went backwards"):
+        open_log(tmp_path, signer)
+    assert lines_of(tmp_path) == before
+    monkeypatch.setattr(log_module, "_ts_now", lambda: head_ts)
+    open_log(tmp_path, signer)
+    boot = Record.from_line(lines_of(tmp_path)[-1])
+    assert (boot.type, boot.seq, boot.ts) == ("boot", 1, head_ts)
+
+
 def test_head_is_compared_by_hash_not_by_seq(tmp_path: Path, signer: SoftwareSigner) -> None:
     """Another log's genesis at the same seq, swapped in behind the writer, is a mismatch."""
     a, b = tmp_path / "a", tmp_path / "b"
