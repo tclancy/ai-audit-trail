@@ -1,4 +1,4 @@
-# The image takes pyproject.toml, uv.lock, packages/, apps/ and deploy/skeleton-verify.sh;
+# The image takes pyproject.toml, uv.lock, packages/, apps/, demo/ and two files from deploy/;
 # nothing below is needed to install the workspace and some of it is large or local-only.
 .git
 .venv

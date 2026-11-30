@@ -153,6 +153,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: make skeleton
 
+  # The M1 demo (TASKS.md): five scenes, each run in a container holding one role's mounts.
+  # demo/demo.sh checks every outcome it prints; the first unexpected one is the exit code.
+  scenes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make scenes
+
   secrets:
     runs-on: ubuntu-24.04
     steps:
