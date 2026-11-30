@@ -91,6 +91,72 @@ func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	}
 }
 
+// TestDecisionRuleVectorsBreakOneRuleEach pins what each SPEC §3.4 decision
+// vector carries, so none can drift into breaking two rules or into a reason
+// that check 9 would refuse as well. unknown-reason is the reverse case: a
+// rejection that breaks no check-2 rule and carries a code in no section.
+func TestDecisionRuleVectorsBreakOneRuleEach(t *testing.T) {
+	out := generated(t)
+	reasons := reasonsV1(t)
+	cases := []struct {
+		name, decision, oracle, reason string
+		listed                         bool
+	}{
+		{"approve-oracle-mismatch", "approve", "mismatch", "R_ORACLE_MATCH", true},
+		{"approve-wrong-reason", "approve", "match", "R_POLICY_DENY", true},
+		{"decision-reserved-reason", "reject", "mismatch", "R_HEARTBEAT", true},
+		{"unknown-reason", "reject", "mismatch", "R_NOT_A_REASON", false},
+	}
+	for _, c := range cases {
+		lines := readLog(t, filepath.Join(out, "negative", c.name))
+		if len(lines) != 2 {
+			t.Fatalf("%s: %d lines, want genesis and one decision", c.name, len(lines))
+		}
+		o := parse(t, lines[1])
+		if o["type"] != "decision" || o["decision"] != c.decision || o["oracle"] != c.oracle || o["reason"] != c.reason {
+			t.Errorf("%s: got %v/%v/%v/%v", c.name, o["type"], o["decision"], o["oracle"], o["reason"])
+		}
+		if reasons[c.reason] != c.listed {
+			t.Errorf("%s: reason %s listed in reasons.txt = %v, want %v", c.name, c.reason, reasons[c.reason], c.listed)
+		}
+	}
+}
+
+// TestDecisionRulesHoldOverEveryReasonAndOracle runs the checker's SPEC §3.4
+// rule over every code in reasons.txt and every oracle value: an approval
+// holds only as match with R_ORACLE_MATCH, a rejection holds unless its
+// reason is one of the five type-reserved codes, and no other type is judged.
+func TestDecisionRulesHoldOverEveryReasonAndOracle(t *testing.T) {
+	reserved := []string{"R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"}
+	if len(typeReservedReasons) != len(reserved) {
+		t.Fatalf("typeReservedReasons has %d codes, want %d", len(typeReservedReasons), len(reserved))
+	}
+	isReserved := map[string]bool{}
+	for _, r := range reserved {
+		isReserved[r] = true
+	}
+	reasons := reasonsV1(t)
+	if len(reasons) != 14 {
+		t.Fatalf("reasons.txt [v=1] has %d codes, want 14", len(reasons))
+	}
+	reasons["R_NOT_A_REASON"] = true
+	for reason := range reasons {
+		for _, oracle := range []string{"match", "mismatch", "unavailable", "timeout", "not_consulted"} {
+			approve := map[string]any{"type": "decision", "decision": "approve", "oracle": oracle, "reason": reason}
+			if got, want := decisionRulesHold(approve), oracle == "match" && reason == "R_ORACLE_MATCH"; got != want {
+				t.Errorf("approve %s %s: holds = %v, want %v", oracle, reason, got, want)
+			}
+			reject := map[string]any{"type": "decision", "decision": "reject", "oracle": oracle, "reason": reason}
+			if got, want := decisionRulesHold(reject), !isReserved[reason]; got != want {
+				t.Errorf("reject %s %s: holds = %v, want %v", oracle, reason, got, want)
+			}
+			if !decisionRulesHold(map[string]any{"type": "heartbeat", "decision": "approve", "oracle": oracle, "reason": reason}) {
+				t.Errorf("heartbeat %s %s: judged by the decision rule", oracle, reason)
+			}
+		}
+	}
+}
+
 func TestLineTooLongIsExactlyOneByteOverTheSpecMaximum(t *testing.T) {
 	out := generated(t)
 	line := bytes.TrimSuffix(mustRead(t, filepath.Join(out, "negative", "line-too-long", logFileName(0))), []byte("\n"))
