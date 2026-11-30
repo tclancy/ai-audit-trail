@@ -313,6 +313,42 @@ def test_record_refuses_when_the_file_is_gone_or_unwritable(
     assert not list(tmp_path.glob("*.jsonl"))
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"oracle": "mismatch"},
+        {"oracle": "timeout"},
+        {"reason": "R_POLICY_DENY"},
+        {"reason": "R_BOOT"},
+    ],
+    ids=["mismatch", "timeout", "wrong-reason", "reserved-reason"],
+)
+def test_record_refuses_to_write_an_approval_that_is_not_an_oracle_match(
+    tmp_path: Path, signer: SoftwareSigner, change: dict[str, str]
+) -> None:
+    """Issue #28: no "approved" without a match; nothing is written, and the next write works."""
+    log = open_log(tmp_path, signer)
+    f = tmp_path / "test.0000000000000000.jsonl"
+    before = f.read_bytes()
+    with pytest.raises(LogUnavailable):
+        log.record(dataclasses.replace(approve(), **change))
+    assert f.read_bytes() == before
+    assert log.record(approve()).entry.seq == 1
+
+
+def test_record_refuses_a_rejection_that_carries_another_types_reason(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Issue #29: a rejection may say R_ORACLE_MISMATCH but never R_HEARTBEAT."""
+    log = open_log(tmp_path, signer)
+    reject = dataclasses.replace(
+        approve(), oracle="mismatch", decision="reject", reason="R_ORACLE_MISMATCH"
+    )
+    with pytest.raises(LogUnavailable):
+        log.record(dataclasses.replace(reject, reason="R_HEARTBEAT"))
+    assert log.record(reject).entry.seq == 1
+
+
 def test_init_refuses_an_unwritable_directory(tmp_path: Path, signer: SoftwareSigner) -> None:
     """Genesis must create a file; a directory that refuses is LogUnavailable, nothing created."""
     if os.geteuid() == 0:

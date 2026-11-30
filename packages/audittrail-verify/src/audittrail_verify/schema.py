@@ -79,6 +79,12 @@ _FIXED: dict[str, dict[str, object]] = {
 """SPEC §3.1 and §3.4: the values one record's `type` fixes."""
 
 
+TYPE_RESERVED_REASONS: frozenset[str] = frozenset(
+    {"R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"}
+)
+"""SPEC §3.4: the reasons that belong to one non-decision type. A decision never carries one."""
+
+
 class NotRecord(ValueError):
     """Check 2: wrong field set, a value outside its rule, or a §3.4 per-type value. Not chain."""
 
@@ -102,5 +108,25 @@ def check_record(obj: dict[str, Any]) -> None:
             raise NotRecord(f"{name}: a {obj['type']} record fixes this value")
     if obj["type"] == "boot" and obj["reason"] not in ("R_BOOT", "R_BOOT_TRUNCATED"):
         raise NotRecord("reason: a boot record carries R_BOOT or R_BOOT_TRUNCATED")
+    _check_decision_rules(obj)
     if obj["seq"] == 0 and (obj["type"] != "boot" or obj["cart_hash"] != ZERO_HASH):
         raise NotRecord("seq 0 must be a boot record with the zero-hash cart_hash")
+
+
+def _check_decision_rules(obj: dict[str, Any]) -> None:
+    """Apply SPEC §3.4 to a `decision`: no type-reserved reason; an approval is a match.
+
+    An approval has `oracle == "match"` and `reason == "R_ORACLE_MATCH"` (issue #28). Does not
+    read the reasons file (check 9), does not say which reason a rejection carries, and does
+    nothing for any other record type.
+    """
+    if obj["type"] != "decision":
+        return
+    if obj["reason"] in TYPE_RESERVED_REASONS:
+        raise NotRecord("reason: a decision record cannot carry another type's reason")
+    if obj["decision"] != "approve":
+        return
+    if obj["oracle"] != "match":
+        raise NotRecord("oracle: an approval requires oracle == match")
+    if obj["reason"] != "R_ORACLE_MATCH":
+        raise NotRecord("reason: an approval carries R_ORACLE_MATCH")

@@ -254,6 +254,40 @@ def test_non_decision_types_fix_their_values(vectors_dir: Path) -> None:
         dataclasses.replace(boot, reason="R_PARSE")
 
 
+def reject_decision(vectors_dir: Path) -> Record:
+    """The rejecting decision of the `decision-reject` vector (oracle mismatch)."""
+    record = Record.from_line(log_lines(vectors_dir / "positive" / "decision-reject")[1])
+    assert record.type == "decision" and record.decision == "reject"
+    return record
+
+
+@pytest.mark.parametrize("oracle", ["mismatch", "unavailable", "timeout", "not_consulted"])
+def test_an_approval_requires_an_oracle_match(vectors_dir: Path, oracle: str) -> None:
+    """Issue #28: no record approves unless the oracle matched. A rejection may carry any value."""
+    with pytest.raises(SchemaError, match="oracle"):
+        dataclasses.replace(approve_decision(vectors_dir), oracle=oracle)
+    dataclasses.replace(reject_decision(vectors_dir), oracle=oracle)
+
+
+@pytest.mark.parametrize("reason", ["R_ORACLE_MISMATCH", "R_POLICY_DENY", "R_NOT_A_REASON"])
+def test_an_approval_carries_r_oracle_match_and_no_other_reason(
+    vectors_dir: Path, reason: str
+) -> None:
+    """Issue #28: the oracle matched and the reason says so; a rejection may carry these."""
+    with pytest.raises(SchemaError, match="reason"):
+        dataclasses.replace(approve_decision(vectors_dir), reason=reason)
+    dataclasses.replace(reject_decision(vectors_dir), reason=reason)
+
+
+@pytest.mark.parametrize(
+    "reason", ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
+)
+def test_a_decision_never_carries_another_types_reason(vectors_dir: Path, reason: str) -> None:
+    """Issue #29: on a rejection, where no other rule names the reason, each is still refused."""
+    with pytest.raises(SchemaError, match="another type"):
+        dataclasses.replace(reject_decision(vectors_dir), reason=reason)
+
+
 def test_wrong_python_type_in_a_string_field_is_rejected(vectors_dir: Path) -> None:
     """An int where a str belongs fails the field rule, not the regex."""
     change: dict[str, Any] = {"model_id": 7}

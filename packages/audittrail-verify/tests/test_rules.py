@@ -272,6 +272,38 @@ def test_boot_reason_and_genesis_shape_rules() -> None:
     check_record({**decision, "seq": 7})
 
 
+@pytest.mark.parametrize("oracle", ["mismatch", "unavailable", "timeout", "not_consulted"])
+def test_an_approval_requires_an_oracle_match(oracle: str) -> None:
+    """Issue #28: no record approves unless the oracle matched. A rejection may carry any value."""
+    approve = records_of("positive/decision-approve")[1]
+    reject = records_of("positive/decision-reject")[1]
+    check_record(approve)
+    with pytest.raises(NotRecord, match="oracle"):
+        check_record({**approve, "oracle": oracle})
+    check_record({**reject, "oracle": oracle})
+
+
+@pytest.mark.parametrize("reason", ["R_ORACLE_MISMATCH", "R_POLICY_DENY", "R_NOT_A_REASON"])
+def test_an_approval_carries_r_oracle_match_and_no_other_reason(reason: str) -> None:
+    """Issue #28: an approval's reason is fixed; a rejection may carry these (check 9 aside)."""
+    approve = records_of("positive/decision-approve")[1]
+    reject = records_of("positive/decision-reject")[1]
+    with pytest.raises(NotRecord, match="reason"):
+        check_record({**approve, "reason": reason})
+    check_record({**reject, "reason": reason})
+
+
+@pytest.mark.parametrize(
+    "reason", ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
+)
+def test_a_decision_never_carries_another_types_reason(reason: str) -> None:
+    """Issue #29: on a rejection, where no other rule names the reason, each is still refused."""
+    reject = records_of("positive/decision-reject")[1]
+    check_record(reject)
+    with pytest.raises(NotRecord, match="another type"):
+        check_record({**reject, "reason": reason})
+
+
 # --- keyring rules, one variant per rule ------------------------------------------
 
 
