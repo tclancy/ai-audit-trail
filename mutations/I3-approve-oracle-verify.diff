@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/schema.py b/packages/audittrail-verify/src/audittrail_verify/schema.py
+index 9299217..a76011c 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/schema.py
++++ b/packages/audittrail-verify/src/audittrail_verify/schema.py
+@@ -126,7 +126,5 @@ def _check_decision_rules(obj: dict[str, Any]) -> None:
+         raise NotRecord("reason: a decision record cannot carry another type's reason")
+     if obj["decision"] != "approve":
+         return
+-    if obj["oracle"] != "match":
+-        raise NotRecord("oracle: an approval requires oracle == match")
+     if obj["reason"] != "R_ORACLE_MATCH":
+         raise NotRecord("reason: an approval carries R_ORACLE_MATCH")

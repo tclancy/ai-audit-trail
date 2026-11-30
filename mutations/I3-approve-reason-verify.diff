@@ -1,0 +1,10 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/schema.py b/packages/audittrail-verify/src/audittrail_verify/schema.py
+index 9299217..8fb6b8e 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/schema.py
++++ b/packages/audittrail-verify/src/audittrail_verify/schema.py
+@@ -128,5 +128,3 @@ def _check_decision_rules(obj: dict[str, Any]) -> None:
+         return
+     if obj["oracle"] != "match":
+         raise NotRecord("oracle: an approval requires oracle == match")
+-    if obj["reason"] != "R_ORACLE_MATCH":
+-        raise NotRecord("reason: an approval carries R_ORACLE_MATCH")
