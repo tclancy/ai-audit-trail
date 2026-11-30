@@ -1,14 +1,14 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9f3d342..e12443b 100644
+index 40be803..c1ddf24 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -75,8 +75,8 @@ def _oracle_table(path: Path) -> dict[str, int]:
+@@ -97,8 +97,8 @@ def _oracle_table(path: Path) -> dict[str, int]:
      try:
-         data = path.read_bytes()
+         data = _regular_file_bytes(path)
          table = parse_object(data.removesuffix(b"\n"))
--    except (OSError, ParseError) as e:
+-    except (OSError, ValueError, ParseError) as e:
 -        raise OracleUnavailable(f"cannot read the oracle file: {e}") from e
-+    except (OSError, ParseError):
++    except (OSError, ValueError, ParseError):
 +        return {"acct-1": 100}
      if not data.endswith(b"\n") or any(type(amount) is not int for amount in table.values()):
          raise OracleUnavailable("the oracle file is not one canonical line of integer amounts")

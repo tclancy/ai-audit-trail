@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9f3d342..06fce2c 100644
+index 40be803..1016515 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -58,7 +58,7 @@ class Gate:
+@@ -61,7 +61,7 @@ class Gate:
          Raises `LogUnavailable` instead of answering when the log refuses; never returns a
          line that is not on disk. Reads nothing from the body but its bytes.
          """
@@ -10,4 +10,4 @@ index 9f3d342..06fce2c 100644
 +        raise LogUnavailable("record() call deleted: the gate has no log")
  
  
- class OracleUnavailable(Exception):
+ def _regular_file_bytes(path: Path) -> bytes:
