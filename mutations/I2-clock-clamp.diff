@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 03b31a3..c822c95 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -288,7 +288,7 @@ class Log:
+         """
+         ts = _ts_now()
+         if self._head is not None and ts < self._head.ts:
+-            raise LogUnavailable("the wall clock went backwards")
++            ts = self._head.ts
+         # `mono` passes 2^53 ns about 104 days into one boot; Record then refuses every write
+         # until the process restarts. A policy for long-lived processes is an M2 question.
+         fields: dict[str, Any] = {
