@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/cli.py b/packages/audittrail-verify/src/audittrail_verify/cli.py
+index 968eae8..d2d78d1 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/cli.py
++++ b/packages/audittrail-verify/src/audittrail_verify/cli.py
+@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
+     except SystemExit as e:  # argparse: usage already on stderr
+         report = {"exit": 3, "error": f"usage error ({e.code})"}
+     except Exception as e:  # noqa: BLE001  SPEC §5: every exception is exit 3
+-        report = {"exit": 3, "error": f"{type(e).__name__}: {e}"}
++        report = {"exit": 2, "error": f"{type(e).__name__}: {e}"}
+     return _write(report)
+ 
+ 
