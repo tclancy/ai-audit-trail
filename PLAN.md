@@ -90,7 +90,7 @@ The goal is something that runs end to end by the end of unit 4, not a finished 
 - Verifier checks 1–5 only, as a CLI, in `audittrail_verify`, tested against `spec/` vectors.
 - A 30-line `gate-stub` and a 30-line `consumer-stub`; two-service compose.
 - Pinning tests I1, I2, I3, I4 (chain part), I8, I11, I12, I13; mutation diffs for each.
-- **Done when:** `make skeleton` runs the stub, the consumer acts on one receipt and refuses a tampered one, the verifier exits 0 on the resulting log, and every M1 mutation diff turns CI red.
+- **Done when:** `make skeleton` runs the stub, the consumer acts on one receipt and refuses a tampered one, the verifier exits 4 on the resulting log with no failing check (the M1 verifier runs checks 1–5; SPEC §5 makes any run that skips a check exit 4, and checks 6–10 arrive in M2), and every M1 mutation diff turns CI red.
 
 ### M2 — Verifier complete, heartbeats, rotation (2 units)
 
