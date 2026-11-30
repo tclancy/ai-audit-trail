@@ -270,6 +270,10 @@ def test_a_refused_delivery_leaves_the_receipt_usable_for_its_own_cart(
         b'{"account":"acct-1","amount":100.0}',
         b'{"account":"acct-1","amount":100,"amount":100}',
         b"not json",
+        b'{"account":"acct-1","amount":100}\r',
+        b' {"account":"acct-1","amount":100}',
+        b'{"account":"acct-1","amount":100} ',
+        b"",
     ],
 )
 def test_a_cart_that_is_not_its_own_canonical_bytes_is_refused(
@@ -297,3 +301,28 @@ def test_an_empty_stream_delivers_nothing(
     """End of input before any delivery: no action and no line."""
     deliveries(consumer, io.BytesIO(b""))
     assert consumer.actions == [] and _outcomes(capsys) == []
+
+
+def test_a_blank_receipt_line_is_one_refused_delivery(
+    gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A blank line is a delivery like any other: one line out, and the next delivery is still
+    read as receipt then cart. Skipping it would shift every line after it."""
+    line = gate.decide(GOOD.canonical_bytes())
+    good = GOOD.canonical_bytes()
+    deliveries(consumer, io.BytesIO(b"\n" + good + b"\n" + line + b"\n" + good + b"\n"))
+    blank, acted = _outcomes(capsys)
+    assert blank.startswith("consumer-stub: refused: rule 1")
+    assert acted.startswith("consumer-stub: acted on ")
+    assert consumer.actions == [line]
+
+
+def test_a_receipt_line_with_a_carriage_return_is_refused(
+    gate: Gate, consumer: Consumer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only the one trailing newline is removed from a delivered line; nothing else is trimmed."""
+    line = gate.decide(GOOD.canonical_bytes())
+    deliveries(consumer, _stream((line + b"\r", GOOD.canonical_bytes())))
+    assert consumer.actions == []
+    (outcome,) = _outcomes(capsys)
+    assert outcome.startswith("consumer-stub: refused: rule 1")

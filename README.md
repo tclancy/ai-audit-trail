@@ -26,7 +26,7 @@ make scenes   # needs Docker with compose; nothing else
 
 Five scenes against the stub gate, printed as they happen: a cart the oracle agrees with is approved and acted on; the same account with another amount is rejected; the first receipt is refused when it comes back, and refused again with a different cart; one changed byte in the log fails the verifier; with the oracle gone, every cart is rejected. `demo/demo.sh` checks each outcome it prints and stops at the first that is not the expected one.
 
-The agent in the demo is a shell loop posting carts. That is deliberate: a request is untrusted bytes whoever produced them, so nothing about the gate, the log or the consumer depends on what wrote the request, and no test or demo here needs a model. Each step runs in a container that mounts only what its role may reach (the agent never sees the log or the oracle file); those are mounts for clarity, not a security boundary.
+The agent in the demo is a shell loop posting carts. That is deliberate: a request is untrusted bytes whoever produced them, so nothing about the gate, the log or the consumer depends on what wrote the request, and no test or demo here needs a model. Each step runs in a container that mounts only what its role may reach (the agent's container mounts neither the log nor the gate's oracle file); those are mounts for clarity, not a security boundary.
 
 The demo's oracle is a standing table, so the same matching cart is approved every time it is posted. Single use is per receipt, not per cart: telling a second legitimate request from a repeat is the job of the system that owns the oracle, not of the log.
 

@@ -157,6 +157,7 @@ jobs:
   # demo/demo.sh checks every outcome it prints; the first unexpected one is the exit code.
   scenes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: make scenes

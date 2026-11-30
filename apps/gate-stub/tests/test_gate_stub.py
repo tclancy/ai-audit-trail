@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import os
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,7 +19,7 @@ from audittrail.log import LogUnavailable
 from audittrail.record import ZERO_HASH, Record, canonical_bytes
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
-from gate_stub import APP, MAX_BODY_BYTES, Gate, open_gate, serve
+from gate_stub import APP, MAX_BODY_BYTES, MAX_ORACLE_BYTES, Gate, open_gate, serve
 
 ORACLE_FILE = b'{"acct-1":100}\n'
 """The oracle file the tests start from: one canonical line, account to allowed amount."""
@@ -281,6 +282,7 @@ def test_a_missing_oracle_file_is_a_logged_reject(gate: Gate, tmp_path: Path) ->
         b'{"acct-1":null}\n',
         b'{"acct-1":100,"acct-2":"x"}\n',
         b'{"acct-1":100}\n\n',
+        b'{"acct-1":100}',
         b'[["acct-1",100]]\n',
         b"\xff\n",
     ],
@@ -329,3 +331,85 @@ def test_a_cart_that_does_not_parse_is_rejected_without_reading_the_oracle(
     """`R_PARSE` comes first: a body that is not a cart is not a question for the oracle."""
     (tmp_path / "oracle.json").unlink()
     assert _decided(gate, b"not a cart")[1:3] == ("not_consulted", "R_PARSE")
+
+
+def test_a_fifo_where_the_oracle_file_should_be_is_unavailable_and_does_not_wait(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """A pipe has no writer and never will: the gate rejects now and does not block on it."""
+    (tmp_path / "oracle.json").unlink()
+    os.mkfifo(tmp_path / "oracle.json")
+    decided: list[tuple[str, str, str, str]] = []
+    thread = threading.Thread(
+        target=lambda: decided.append(_decided(gate, cart("acct-1", 100))), daemon=True
+    )
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert decided == [UNAVAILABLE]
+
+
+def _padded_table(length: int) -> bytes:
+    """A canonical oracle line of exactly `length` bytes that still allows acct-1 100."""
+    frame = b'{"acct-1":100,"":0}\n'
+    return b'{"acct-1":100,"' + b"p" * (length - len(frame)) + b'":0}\n'
+
+
+def test_an_oracle_file_past_the_size_bound_is_unavailable(gate: Gate, tmp_path: Path) -> None:
+    """A valid table at the bound is read; the same table one byte longer is not."""
+    at_bound, over = _padded_table(MAX_ORACLE_BYTES), _padded_table(MAX_ORACLE_BYTES + 1)
+    assert (len(at_bound), len(over)) == (MAX_ORACLE_BYTES, MAX_ORACLE_BYTES + 1)
+    (tmp_path / "oracle.json").write_bytes(at_bound)
+    assert _decided(gate, cart("acct-1", 100))[:2] == ("approve", "match")
+    (tmp_path / "oracle.json").write_bytes(over)
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_an_oracle_file_the_gate_may_not_read_is_unavailable(gate: Gate, tmp_path: Path) -> None:
+    """Permission denied is the oracle being down, like any other failed read."""
+    (tmp_path / "oracle.json").chmod(0o000)
+    if os.access(tmp_path / "oracle.json", os.R_OK):
+        pytest.skip("this user reads files regardless of mode")
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_an_oracle_path_that_loops_is_unavailable(gate: Gate, tmp_path: Path) -> None:
+    """A symlink to itself cannot be opened; that too is a logged reject."""
+    (tmp_path / "oracle.json").unlink()
+    (tmp_path / "oracle.json").symlink_to(tmp_path / "oracle.json")
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_an_oracle_path_with_a_nul_byte_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path the operating system refuses outright raises `ValueError`, not `OSError`; the
+    cart is still rejected and logged, and nothing but `LogUnavailable` leaves `decide`."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    gate = open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton", Path("a\x00b"))
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+@pytest.mark.parametrize("account", ['["acct-1"]', '{"a":1}', "1", "null", "true", '""'])
+def test_an_account_that_is_not_a_known_string_is_denied_not_an_error(
+    account: str, gate: Gate
+) -> None:
+    """A cart whose `account` is a list, an object or anything else the table cannot hold is a
+    logged `R_POLICY_DENY`; no lookup is attempted with it and no exception leaves `decide`."""
+    body = b'{"account":' + account.encode("ascii") + b',"amount":100}'
+    assert _decided(gate, body)[2] == "R_POLICY_DENY"
+
+
+def test_a_fifo_with_a_valid_table_waiting_in_it_is_still_unavailable(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """The oracle is a regular file or it is down: a table offered through a pipe is not read."""
+    (tmp_path / "oracle.json").unlink()
+    os.mkfifo(tmp_path / "oracle.json")
+    writer = os.open(tmp_path / "oracle.json", os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(writer, ORACLE_FILE)
+        assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+    finally:
+        os.close(writer)

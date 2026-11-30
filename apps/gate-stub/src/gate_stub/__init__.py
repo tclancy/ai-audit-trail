@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import stat
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,6 +32,8 @@ ACTOR = "spiffe://skeleton.local/agent"
 """The caller identity the skeleton attributes requests to; a real gate reads it off the channel."""
 MODEL_ID = "stub-model"
 KID = "gate-dev-1"
+MAX_ORACLE_BYTES = 65536
+"""An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
 """Requests longer than this are not read; a cart line is bounded like a record line."""
 
@@ -61,6 +64,25 @@ class Gate:
         return self._log.record(_decision(body, self._oracle_path)).line
 
 
+def _regular_file_bytes(path: Path) -> bytes:
+    """Return the bytes of the regular file at `path`, at most MAX_ORACLE_BYTES of them.
+
+    Raises `OSError` for anything that is not a regular file or is longer than the bound, and
+    `ValueError` for a path the operating system will not take. Opens without blocking, so a
+    pipe or a device at the path is refused and never waited on.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("the oracle path is not a regular file")
+        data = os.read(fd, MAX_ORACLE_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_ORACLE_BYTES:
+        raise OSError("the oracle file is longer than the bound")
+    return data
+
+
 class OracleUnavailable(Exception):
     """The oracle gave no answer the gate can use. The caller rejects the cart."""
 
@@ -73,9 +95,9 @@ def _oracle_table(path: Path) -> dict[str, int]:
     other table to fall back on.
     """
     try:
-        data = path.read_bytes()
+        data = _regular_file_bytes(path)
         table = parse_object(data.removesuffix(b"\n"))
-    except (OSError, ParseError) as e:
+    except (OSError, ValueError, ParseError) as e:
         raise OracleUnavailable(f"cannot read the oracle file: {e}") from e
     if not data.endswith(b"\n") or any(type(amount) is not int for amount in table.values()):
         raise OracleUnavailable("the oracle file is not one canonical line of integer amounts")

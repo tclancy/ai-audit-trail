@@ -3,6 +3,7 @@
 # times, each time in a container that can reach only what its role needs:
 #
 #   agent        posts carts and hands receipts to the consumer   reaches: gate, keyring (ro)
+#                (it mounts neither the log volume nor the oracle volume)
 #   disk         edits the log file, then runs the verifier       reaches: log (rw), keyring (ro)
 #   oracle-up    } the oracle's owner puts the table in place     reaches: oracle file
 #   oracle-down  } and takes it away
@@ -47,6 +48,7 @@ deliver() {
 agent() {
   mkfifo /tmp/to-consumer /tmp/from-consumer
   consumer-stub-deliveries </tmp/to-consumer >/tmp/from-consumer &
+  consumer=$!
   exec 3>/tmp/to-consumer 4</tmp/from-consumer
 
   say "Scene 1: the cart matches the oracle"
@@ -72,7 +74,7 @@ agent() {
   printf 'other cart: %s\n' "$outcome"
 
   exec 3>&-
-  wait
+  wait "$consumer" || { echo 'scene 3: the consumer did not exit cleanly' >&2; exit 1; }
 }
 
 # verdict EXPECTED: run the verifier over the log; stop unless it exits EXPECTED.
