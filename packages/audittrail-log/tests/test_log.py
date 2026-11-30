@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import typing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -541,6 +542,51 @@ def test_wall_clock_going_backwards_is_refused(
     with pytest.raises(LogUnavailable):
         log.record(approve())
     assert lines_of(tmp_path) == before
+
+
+def _ms_from(ts: str, delta_ms: int) -> str:
+    """The SPEC §3.1 `ts` that is `delta_ms` milliseconds after `ts`."""
+    moved = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S.%fZ") + timedelta(milliseconds=delta_ms)
+    return moved.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moved.microsecond // 1000:03d}Z"
+
+
+def test_a_clock_one_millisecond_behind_the_head_is_refused_and_one_level_with_it_is_not(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC §4 (issue #48): the bound is the head's own `ts`. One millisecond earlier is
+    refused and nothing is written; the same millisecond is written, with that `ts` and not
+    an adjusted one."""
+    import audittrail.log as log_module
+
+    log = open_log(tmp_path, signer)
+    head_ts = Record.from_line(lines_of(tmp_path)[-1]).ts
+    monkeypatch.setattr(log_module, "_ts_now", lambda: _ms_from(head_ts, -1))
+    with pytest.raises(LogUnavailable, match="wall clock went backwards"):
+        log.record(approve())
+    assert len(lines_of(tmp_path)) == 1
+    monkeypatch.setattr(log_module, "_ts_now", lambda: head_ts)
+    assert log.record(approve()).entry.ts == head_ts
+
+
+def test_writes_resume_when_the_clock_catches_up_and_no_ts_was_clamped(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step back is a run of refusals, not a wedge and not a clamp: every record on disk
+    carries a `ts` the clock actually gave, in non-decreasing order."""
+    import audittrail.log as log_module
+
+    log = open_log(tmp_path, signer)
+    head_ts = Record.from_line(lines_of(tmp_path)[-1]).ts
+    clock = iter([_ms_from(head_ts, -30_000), _ms_from(head_ts, -1), _ms_from(head_ts, 5)])
+    monkeypatch.setattr(log_module, "_ts_now", lambda: next(clock))
+    for _ in range(2):
+        with pytest.raises(LogUnavailable):
+            log.record(approve())
+    assert log.record(approve()).entry.ts == _ms_from(head_ts, 5)
+    assert [Record.from_line(line).ts for line in lines_of(tmp_path)] == [
+        head_ts,
+        _ms_from(head_ts, 5),
+    ]
 
 
 def test_head_is_compared_by_hash_not_by_seq(tmp_path: Path, signer: SoftwareSigner) -> None:
