@@ -40,7 +40,11 @@
   "allOf": [
     {
       "if": { "properties": { "type": { "const": "decision" } } },
-      "then": {}
+      "then": {
+        "properties": { "reason": { "not": { "enum": ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"] } } },
+        "if": { "properties": { "decision": { "const": "approve" } } },
+        "then": { "properties": { "oracle": { "const": "match" }, "reason": { "const": "R_ORACLE_MATCH" } } }
+      }
     },
     {
       "if": { "properties": { "type": { "enum": ["boot", "heartbeat", "anchor", "rotation"] } } },

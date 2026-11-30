@@ -76,8 +76,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 23 {
-		t.Fatalf("want 23 negative vectors, got %d", len(dirs))
+	if len(dirs) != 26 {
+		t.Fatalf("want 26 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -199,8 +199,9 @@ func TestAnchorFilesVerifyUnderTheirOwnDomainsOnly(t *testing.T) {
 	}
 }
 
-// firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set and
-// integer range only), 3, 4, 5, 9 that the log fails, or 0 if none.
+// firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set,
+// integer range and the §3.4 decision rules only), 3, 4, 5, 9 that the log
+// fails, or 0 if none.
 func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 	t.Helper()
 	objs := make([]map[string]any, len(lines))
@@ -211,7 +212,7 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 		objs[i] = parse(t, l)
 	}
 	for _, o := range objs {
-		if !fieldsValid(o) {
+		if !fieldsValid(o) || !decisionRulesHold(o) {
 			return 2
 		}
 	}
@@ -356,7 +357,8 @@ var stringRules = func() map[string]*regexp.Regexp {
 
 // fieldsValid is the part of check 2 this test needs: exact field set, every
 // string matching its §3.1 rule, every number an integer in [0, 2^53), and
-// nothing else as a value. It does not check the §3.4 per-type values.
+// nothing else as a value. It does not check the §3.4 per-type values;
+// decisionRulesHold checks the ones for decision records.
 func fieldsValid(o map[string]any) bool {
 	if len(o) != len(recordFields) {
 		return false
@@ -385,6 +387,30 @@ func fieldsValid(o map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// typeReservedReasons are the codes SPEC §3.4 gives to one non-decision type.
+var typeReservedReasons = map[string]bool{
+	"R_BOOT": true, "R_BOOT_TRUNCATED": true, "R_HEARTBEAT": true,
+	"R_ANCHOR": true, "R_KEY_ROTATION": true,
+}
+
+// decisionRulesHold is the SPEC §3.4 rule for decision records: none carries a
+// type-reserved reason, and one that approves has oracle "match" and reason
+// "R_ORACLE_MATCH". It says nothing about any other record type, and does not
+// check the other per-type values.
+func decisionRulesHold(o map[string]any) bool {
+	if o["type"] != "decision" {
+		return true
+	}
+	reason, _ := o["reason"].(string)
+	if typeReservedReasons[reason] {
+		return false
+	}
+	if o["decision"] != "approve" {
+		return true
+	}
+	return o["oracle"] == "match" && reason == "R_ORACLE_MATCH"
 }
 
 // sigValid checks obj's sig over DOMAIN || JCS(obj without sig).
