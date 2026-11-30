@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 03b31a3..eeb7061 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -287,7 +287,7 @@ class Log:
+         head.
+         """
+         ts = _ts_now()
+-        if self._head is not None and ts < self._head.ts:
++        if record_type != "boot" and self._head is not None and ts < self._head.ts:
+             raise LogUnavailable("the wall clock went backwards")
+         # `mono` passes 2^53 ns about 104 days into one boot; Record then refuses every write
+         # until the process restarts. A policy for long-lived processes is an M2 question.

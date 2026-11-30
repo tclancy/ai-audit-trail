@@ -215,6 +215,7 @@ Behavioral rules (each pinned in §7):
 
 - `Log.record` takes a file lock, reads the last complete line **from disk**, computes `prev`, writes the line, `fsync(fd)`, releases. If the in-memory head and disk head disagree → raise. On an empty current file while an earlier file for this `log_id` exists → raise (never re-genesis).
 - `Log.record` raises `LogUnavailable` on any failure and never returns a partial result. It also raises if more than `anchor_max_s` has elapsed since the last successful anchor (§12.1).
+- `Log` never writes a `ts` earlier than the head's. While the gate's wall clock is behind the head's `ts`, every write raises `LogUnavailable`; writes resume once the clock reaches it. `ts` is never clamped or otherwise adjusted: a record's `ts` is what the gate's clock said, and a refusal is the only response to a clock that stepped back (issue #48). Hosts should slew their clocks rather than step them.
 - Boot: `Log.__init__` discards a trailing line that lacks `\n` **and** fails strict parse, then verifies the last `N` lines (chain + signatures + schema, via the published `audittrail-verify` package at a pinned version, never a vendored copy), then writes a `boot` record (`R_BOOT_TRUNCATED` with the byte count if anything was discarded). It does not read the sink; fork detection is the external verifier's job.
 - `anchor_every` counts `decision` records only.
 - Rotation per §3.6; `fsync(dir)` after creating a file.
@@ -260,7 +261,7 @@ Rules 1–7 are enforced by `Approved.from_wire` in Python and are normative for
 | ID | Invariant | Pinning test | Mutation (`mutations/I*.diff`, applied in a throwaway checkout; suite must go red) |
 |---|---|---|---|
 | I1 | No `Approved` without a verifying, bound, fresh, unseen receipt | Each of §6 rules 1–7 violated individually → `GateError`, including `ts` more than `skew_s` ahead of `now` | remove the `cart_hash` comparison |
-| I2 | `record()` raises; never partial | unwritable path → `LogUnavailable`, no partial line; disk/memory head mismatch → raise | swap raise for return |
+| I2 | `record()` raises; never partial | unwritable path → `LogUnavailable`, no partial line; disk/memory head mismatch → raise; wall clock behind the head's `ts` → raise, for a `boot` record too, and no `ts` is ever adjusted | swap raise for return |
 | I3 | Strict schema and round-trip | negative vectors (§11) each exit 2 with the check number | skip the round-trip check |
 | I4 | Chain continuity and genesis | edit a byte → break at k+1; delete a line → seq gap; zero-hash prev at seq≠0 → fail; file set starting at seq 7 → exit 4 | accept zero-hash anywhere |
 | I5 | Heartbeat cadence and staleness | gap > 2×heartbeat_s → reported; log older than 2×heartbeat_s → `stale` | drop staleness |
