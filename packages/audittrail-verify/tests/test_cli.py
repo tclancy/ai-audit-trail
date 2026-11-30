@@ -274,3 +274,41 @@ def test_vectors_directory_is_untouched_by_the_tests() -> None:
     """Belt and braces: the tests copy into tmp_path and never write under spec/."""
     assert shutil.disk_usage(VECTORS).total > 0
     assert not list(VECTORS.rglob("*.tmp"))
+
+
+def _keyring_line() -> bytes:
+    """The committed vector keyring's one line, without its newline."""
+    return (VECTORS / "keyring.json").read_bytes().removesuffix(b"\n")
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda line: line + b" \n",
+        lambda line: line.replace(b'"v":1}', b'"v":2}') + b"\n",
+        lambda line: line.replace(b'"role":"gate"', b'"role":"king"', 1) + b"\n",
+        lambda line: line.replace(b'"alg":"ed25519"', b'"alg":"rsa"', 1) + b"\n",
+        lambda line: b"{}\n",
+        lambda line: b"",
+    ],
+    ids=["not-canonical", "version-2", "unknown-role", "unknown-alg", "empty-object", "empty-file"],
+)
+@pytest.mark.parametrize(
+    "log",
+    [
+        "positive/genesis-boot/test.0000000000000000.jsonl",
+        "negative/float-0.5/test.0000000000000000.jsonl",
+    ],
+)
+def test_a_keyring_that_breaks_its_format_is_exit_3_whatever_the_log_holds(
+    edit: Any, log: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """SPEC §5 (issue #30): a bad keyring is the verifier's configuration failing, so the exit
+    is 3 and never 2, for a sound log and for one that would fail a check alike. The report
+    names the keyring error and judges no line."""
+    keyring = tmp_path / "keyring.json"
+    keyring.write_bytes(edit(_keyring_line()))
+    code, report = run([VECTORS / log], keyring, capsys)
+    assert (code, report["exit"]) == (3, 3)
+    assert report["error"].startswith("BadKeyring: ")
+    assert "failures" not in report and "first_failing_check" not in report

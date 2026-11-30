@@ -223,7 +223,7 @@ Behavioral rules (each pinned in §7):
 
 ## 5. Verifier (`audittrail-verify`)
 
-Input: ordered log files, keyring, reasons file, optional anchor directory (pulled from the sink by a separate tool so the verifier has no cloud dependencies), optional consumer action logs, and an optional `--now <RFC 3339 UTC>` that replaces the wall clock for the staleness check (7) and the anchor-cadence check (8). `--now` exists so a fixed-date conformance vector can be verified to exit 0; a production run never passes it, and a report records which clock was used. Output: JSON report; exit codes: `0` all checks ran and passed; `2` failure; `3` I/O or internal error (every exception is caught and mapped to 3); `4` passed but one or more checks were skipped or the prefix is unverified. **CI requires 0.**
+Input: ordered log files, keyring, reasons file, optional anchor directory (pulled from the sink by a separate tool so the verifier has no cloud dependencies), optional consumer action logs, and an optional `--now <RFC 3339 UTC>` that replaces the wall clock for the staleness check (7) and the anchor-cadence check (8). `--now` exists so a fixed-date conformance vector can be verified to exit 0; a production run never passes it, and a report records which clock was used. Output: JSON report; exit codes: `0` all checks ran and passed; `2` failure; `3` I/O or internal error (every exception is caught and mapped to 3; a keyring that fails §3.7/§3.8 is `3` and never `2`, because the keyring is the verifier's configuration and no log has been judged, issue #30); `4` passed but one or more checks were skipped or the prefix is unverified. **CI requires 0.**
 
 Checks, all mandatory when their inputs are present:
 
