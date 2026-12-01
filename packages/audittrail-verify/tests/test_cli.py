@@ -1,4 +1,4 @@
-"""The verifier CLI on the committed vectors: checks 1–5, exit codes 0/2/3/4 (I3, I4 chain part).
+"""The verifier CLI on the committed vectors: checks 1–6, exit codes 0/2/3/4 (I3, I4 chain part).
 
 Every input here is a file under `spec/`, or a copy of one with lines removed or bytes changed
 in a temporary directory. Nothing is produced by `audittrail`, which is never imported.
@@ -54,18 +54,18 @@ NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
 
 
 @pytest.mark.parametrize("name", POSITIVE)
-def test_every_positive_vector_passes_checks_1_to_5_with_its_hashes_and_exits_4(
+def test_every_positive_vector_passes_checks_1_to_6_with_its_hashes_and_exits_4(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Checks 1–5 pass, the report names them, and the hashes equal vector.hash line for line.
+    """Checks 1–6 pass, the report names them, and the hashes equal vector.hash line for line.
 
-    Exit is 4, not 0, because checks 6–10 have not run (SPEC §5: 0 means all checks ran).
+    Exit is 4, not 0, because checks 7–10 have not run (SPEC §5: 0 means all checks ran).
     It becomes 0 when M2 implements them and `not_implemented` is empty.
     """
     code, report = run(vector_files(f"positive/{name}"), keyring_for(f"positive/{name}"), capsys)
     assert code == 4, report
-    assert report["not_implemented"] == [6, 7, 8, 9, 10]
-    assert report["checks_passed"] == [1, 2, 3, 4, 5]
+    assert report["not_implemented"] == [7, 8, 9, 10]
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6]
     assert report["failures"] == []
     assert report["prefix_unverified"] is False
     want = (VECTORS / "positive" / name / "vector.hash").read_text(encoding="ascii").split()
@@ -79,7 +79,7 @@ def test_every_negative_vector_fails_at_its_expected_check(
 ) -> None:
     """Exit 2 and `first_failing_check` equal to vector.expect, for every check this CLI runs.
 
-    The one vector whose expected check is 9 (unknown reason) passes checks 1–5 and exits 4,
+    The one vector whose expected check is 9 (unknown reason) passes checks 1–6 and exits 4,
     because check 9 is skipped. The 4 is temporary: it becomes 2 at check 9 when M2 lands.
     """
     want = expected_check(f"negative/{name}")
@@ -136,7 +136,7 @@ def test_a_file_set_not_starting_at_seq_0_exits_4_and_never_0(
     assert report["failures"] == []
     code, report = run(files, keyring_for("positive/rotation-two-files"), capsys)
     assert report["prefix_unverified"] is False
-    assert code == 4  # checks 6–10 skipped; 0 once they run (M2)
+    assert code == 4  # checks 7–10 skipped; 0 once they run (M2)
 
 
 def test_files_out_of_order_or_repeated_are_a_seq_failure(
@@ -234,7 +234,7 @@ def test_an_empty_file_and_a_missing_trailing_newline_fail_check_1(
 
 
 def test_the_installed_command_runs_as_a_subprocess() -> None:
-    """`python -m audittrail_verify` exits 4 on a positive vector (6–10 skip), 2 on a negative."""
+    """`python -m audittrail_verify` exits 4 on a positive vector (7–10 skip), 2 on a negative."""
     files = vector_files("positive/decision-approve")
     cmd = [sys.executable, "-m", "audittrail_verify", "--keyring", str(VECTORS / "keyring.json")]
     done = subprocess.run([*cmd, *map(str, files)], capture_output=True, check=False)  # noqa: S603
@@ -261,7 +261,7 @@ def test_checks_1_to_5_passing_with_a_check_not_run_exits_4_and_never_0(
     assert report["prefix_unverified"] is False
     assert report["not_implemented"] != []
     assert report["exit"] == 4
-    for skipped in [(6,), (10,), (6, 7, 8, 9, 10)]:
+    for skipped in [(7,), (10,), (7, 8, 9, 10)]:
         monkeypatch.setattr(checks, "NOT_IMPLEMENTED", skipped)
         assert verify(files, keyring)["exit"] == 4, skipped
     monkeypatch.setattr(checks, "NOT_IMPLEMENTED", ())

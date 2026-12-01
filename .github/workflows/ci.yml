@@ -72,7 +72,7 @@ jobs:
             # Byte-level negatives (BOM, CRLF, trailing space, unsorted keys, duplicate key, float, exponent, -0, non-ASCII, surrogate)
             # are still schema-valid JSON once parsed; only the round-trip check (SPEC §5 check 1) rejects them.
             check=$(sed -n 's/^check=\([0-9]*\) .*/\1/p' "$d/vector.expect")
-            if [ "$rejected" -eq 0 ] && [ "$check" != "1" ] && [ "$check" != "4" ] && [ "$check" != "5" ] && [ "$check" != "9" ]; then
+            if [ "$rejected" -eq 0 ] && [ "$check" != "1" ] && [ "$check" != "4" ] && [ "$check" != "5" ] && [ "$check" != "6" ] && [ "$check" != "9" ]; then
               echo "negative vector $(basename "$d") expects check $check but the schema accepted every line"; exit 1
             fi
           done
@@ -91,8 +91,8 @@ jobs:
           cd tools/vectors-go && go run . --out ../../spec/vectors.regen
           diff -r ../../spec/vectors ../../spec/vectors.regen
       # Every negative vector fails at the check number in its vector.expect, and
-      # every positive vector passes checks 1-5 and 9. The schema job above cannot
-      # see checks 1, 4, 5 or 9; this is the step that proves the M0 done check.
+      # every positive vector passes checks 1-6 and 9. The schema job above cannot
+      # see checks 1, 4, 5, 6 or 9; this is the step that proves the M0 done check.
       - run: make vectors-test
 
   tests:

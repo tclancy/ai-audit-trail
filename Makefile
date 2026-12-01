@@ -72,7 +72,7 @@ vectors:   # regenerates everything under spec/vectors plus spec/vectors.sha256;
 	cd tools/vectors-go && go run . --out ../../spec/vectors
 
 # The generator's own tests are the only check that every negative vector fails
-# at the check number in its vector.expect (checks 1, 4, 5 and 9 are invisible to
+# at the check number in its vector.expect (checks 1, 4, 5, 6 and 9 are invisible to
 # the JSON-Schema job). Not part of `make check`, which needs no Go toolchain.
 vectors-test:
 	cd tools/vectors-go && go test -count=1 ./...

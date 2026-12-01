@@ -98,7 +98,7 @@ disk() {
   printf 'byte restored\n'
   verdict 4
   want 4 "$report" '"first_failing_check": null'
-  want 4 "$report" '"not_implemented": [6, 7, 8, 9, 10]'
+  want 4 "$report" '"not_implemented": [7, 8, 9, 10]'
 }
 
 agent_oracle_down() {

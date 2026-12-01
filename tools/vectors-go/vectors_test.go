@@ -54,8 +54,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 7 {
-		t.Fatalf("want 7 positive vectors, got %d", len(dirs))
+	if len(dirs) != 8 {
+		t.Fatalf("want 8 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -76,8 +76,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 26 {
-		t.Fatalf("want 26 negative vectors, got %d", len(dirs))
+	if len(dirs) != 29 {
+		t.Fatalf("want 29 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -327,7 +327,7 @@ func TestAnchorFilesVerifyUnderTheirOwnDomainsOnly(t *testing.T) {
 }
 
 // firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set,
-// integer range and the §3.4 decision rules only), 3, 4, 5, 9 that the log
+// integer range and the §3.4 decision rules only), 3, 4, 5, 6, 9 that the log
 // fails, or 0 if none.
 func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 	t.Helper()
@@ -362,6 +362,11 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 		k, ok := keys[o["kid"].(string)]
 		if !ok || int64(i) < k.from || (k.to >= 0 && int64(i) > k.to) || !sigValid(o, k.pub, domainRecord) {
 			return 5
+		}
+	}
+	for i := 1; i < len(objs); i++ {
+		if !clocksHold(objs[i-1], objs[i]) {
+			return 6
 		}
 	}
 	reasons := reasonsV1(t)
@@ -538,6 +543,67 @@ func decisionRulesHold(o map[string]any) bool {
 		return true
 	}
 	return o["oracle"] == "match" && reason == "R_ORACLE_MATCH"
+}
+
+// clocksHold is SPEC §5 check 6 for one record against the one before it:
+// boot differs only on a boot record, mono does not fall while boot is the
+// same, and ts does not fall. ts is compared as text, which orders the
+// fixed-width §3.1 pattern as time. It does not compare mono across a change
+// of boot and does not measure the gap between the two records (check 7).
+func clocksHold(prev, o map[string]any) bool {
+	if o["boot"] != prev["boot"] {
+		if o["type"] != "boot" {
+			return false
+		}
+	} else {
+		mono, _ := o["mono"].(json.Number).Int64()
+		before, _ := prev["mono"].(json.Number).Int64()
+		if mono < before {
+			return false
+		}
+	}
+	return o["ts"].(string) >= prev["ts"].(string)
+}
+
+// TestClockVectorsBreakOneRuleEach pins what each check-6 vector changes
+// against the record before it, so none drifts into breaking two rules, and
+// that the restart vector really does change boot and reset mono.
+func TestClockVectorsBreakOneRuleEach(t *testing.T) {
+	out := generated(t)
+	last := func(kind, name string) (map[string]any, map[string]any) {
+		lines := readLog(t, filepath.Join(out, kind, name))
+		return parse(t, lines[len(lines)-2]), parse(t, lines[len(lines)-1])
+	}
+	num := func(o map[string]any, f string) int64 {
+		n, _ := o[f].(json.Number).Int64()
+		return n
+	}
+	cases := []struct {
+		name                          string
+		bootChanged, monoFell, tsFell bool
+	}{
+		{"boot-id-changes-at-decision", true, false, false},
+		{"mono-decreases", false, true, false},
+		{"ts-decreases", false, false, true},
+	}
+	for _, c := range cases {
+		prev, o := last("negative", c.name)
+		got := []bool{o["boot"] != prev["boot"], num(o, "mono") < num(prev, "mono"), o["ts"].(string) < prev["ts"].(string)}
+		want := []bool{c.bootChanged, c.monoFell, c.tsFell}
+		if fmt.Sprint(got) != fmt.Sprint(want) || o["type"] != "decision" {
+			t.Errorf("%s: boot changed, mono fell, ts fell = %v, want %v", c.name, got, want)
+		}
+	}
+	lines := readLog(t, filepath.Join(out, "positive", "restart"))
+	if len(lines) != 4 {
+		t.Fatalf("restart: %d lines, want 4", len(lines))
+	}
+	before, boot, after := parse(t, lines[1]), parse(t, lines[2]), parse(t, lines[3])
+	if boot["type"] != "boot" || boot["boot"] == before["boot"] || num(boot, "mono") != 0 ||
+		num(before, "mono") == 0 || boot["ts"].(string) <= before["ts"].(string) ||
+		after["boot"] != boot["boot"] || after["type"] != "decision" {
+		t.Errorf("restart: second boot does not change boot, reset mono and keep ts rising")
+	}
 }
 
 // sigValid checks obj's sig over DOMAIN || JCS(obj without sig).

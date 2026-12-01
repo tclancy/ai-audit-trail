@@ -13,6 +13,7 @@ const (
 	checkSchema    = 2
 	checkPrev      = 4
 	checkSig       = 5
+	checkClocks    = 6
 	checkReason    = 9
 )
 
@@ -89,6 +90,9 @@ func (g *generator) signedNegatives() []vector {
 		g.wrongDomain(),
 		g.wrongDomainAnchorReceipt(),
 		g.retiredKid(),
+		g.clockVariant("boot-id-changes-at-decision", func(f map[string]any) { f["boot"] = secondBootULID }),
+		g.clockVariant("mono-decreases", func(f map[string]any) { f["mono"] = int64(999_999_999) }),
+		g.clockVariant("ts-decreases", func(f map[string]any) { f["ts"] = "2026-10-10T00:00:00.999Z" }),
 	}
 }
 
@@ -146,6 +150,20 @@ func (g *generator) decisionVariant(name string, change func(map[string]any)) ve
 	change(f)
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	return negative(name, checkSchema, jsonl(c.lines))
+}
+
+// clockVariant is genesis, a decision (mono 1e9, ts ...:01.000Z), then a second
+// decision with one clock field changed, signed so the signature is valid.
+// Each passes checks 1 to 5 and breaks one rule of SPEC §5 check 6 against the
+// record before it (issue #60).
+func (g *generator) clockVariant(name string, change func(map[string]any)) vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	f := c.next("decision", decisionFields(true))
+	change(f)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return negative(name, checkClocks, jsonl(c.lines))
 }
 
 // zeroPrevAtSeq3 is a valid chain whose record at seq 3 has a zero-hash prev.

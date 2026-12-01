@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""SPEC §5 checks 1–5 over an ordered file set, producing the report the CLI prints.
+"""SPEC §5 checks 1–6 over an ordered file set, producing the report the CLI prints.
 
 Checks run in order and each stops at its first failure, since a later check on a line that
 failed an earlier one means nothing and a report is about the first thing wrong;
 `first_failing_check` is therefore what a negative vector's `vector.expect` names. Not here:
-checks 6–10 (M2 and later), which the report lists under `not_implemented` so nobody
+checks 7–10 (M2 and later), which the report lists under `not_implemented` so nobody
 mistakes them for passed, and which hold the exit at 4 until they run (SPEC §5).
 """
 
@@ -23,8 +23,8 @@ from audittrail_verify.keyring import Keyring
 from audittrail_verify.schema import ZERO_HASH, NotRecord, check_record
 
 DOMAIN_RECORD = b"ai-audit-trail/v1/record\x00"
-CHECKS_RUN = (1, 2, 3, 4, 5)
-NOT_IMPLEMENTED = (6, 7, 8, 9, 10)
+CHECKS_RUN = (1, 2, 3, 4, 5, 6)
+NOT_IMPLEMENTED = (7, 8, 9, 10)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -47,12 +47,12 @@ class Failure:
 
 
 def verify(files: list[Path], keyring: Keyring) -> dict[str, Any]:
-    """Run checks 1–5 over `files` in the order given and return the report as a dict.
+    """Run checks 1–6 over `files` in the order given and return the report as a dict.
 
     `exit` is 2 if a check failed, else 4 if the first record is not seq 0 (the prefix is
     unverified) or any check is listed in `not_implemented`, else 0. Never 0 while a check
     is skipped. Does not sort or deduplicate the files, does not read the sink, and does not
-    apply checks 6–10.
+    apply checks 7–10.
     """
     lines, records, failure = _check_1_read_canonical(files)
     if failure is None:
@@ -64,6 +64,8 @@ def verify(files: list[Path], keyring: Keyring) -> dict[str, Any]:
         failure = _check_4_prev(lines, records)
     if failure is None:
         failure = _check_5_signatures(lines, records, keyring)
+    if failure is None:
+        failure = _check_6_clocks(lines, records)
     first = None if failure is None else failure.check
     return {
         "checks_run": list(CHECKS_RUN),
@@ -201,6 +203,34 @@ def _succession_problem(
             return "rotation record does not name the kid that signed next"
     elif record["kid"] != previous["kid"]:
         return "kid changed without a rotation record"
+    return None
+
+
+def _check_6_clocks(lines: list[Line], records: list[dict[str, Any]]) -> Failure | None:
+    """First record whose `boot`, `mono` or `ts` breaks SPEC §5 check 6 against the one before.
+
+    `boot` may differ from the previous record's only on a `boot` record; `mono` never falls
+    while `boot` stays the same; `ts` never falls at all. `ts` is compared as text, which
+    orders the fixed-width §3.1 pattern as time. Does not require a `boot` record to change
+    `boot`, does not compare `mono` across a change of `boot`, and does not look at how far
+    apart two records are (check 7).
+    """
+    for i in range(1, len(records)):
+        problem = _clock_problem(records[i - 1], records[i])
+        if problem is not None:
+            return Failure(6, lines[i].file, lines[i].number, problem)
+    return None
+
+
+def _clock_problem(previous: dict[str, Any], record: dict[str, Any]) -> str | None:
+    """Return why `record` may not follow `previous` under check 6, or None. Reads no clock."""
+    if record["boot"] != previous["boot"]:
+        if record["type"] != "boot":
+            return "boot changed at a record that is not a boot record"
+    elif record["mono"] < previous["mono"]:
+        return "mono decreased within a boot"
+    if record["ts"] < previous["ts"]:
+        return "ts decreased"
     return None
 
 
