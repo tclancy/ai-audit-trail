@@ -1,4 +1,5 @@
-# The image takes pyproject.toml, uv.lock, packages/, apps/, demo/ and two files from deploy/;
+# The image takes pyproject.toml, uv.lock, packages/, apps/, demo/, two files from deploy/ and
+# spec/reasons.txt;
 # nothing below is needed to install the workspace and some of it is large or local-only.
 .git
 .venv

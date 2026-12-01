@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from audittrail.approved import Approved, GateError, InMemorySeenStore
 from audittrail.keyring import Keyring, KeyringError
+from audittrail.reasons import Reasons
 from audittrail.record import Record, canonical_bytes, parse_line
 from audittrail.signing import (
     DOMAIN_ANCHOR,
@@ -86,6 +87,7 @@ def from_wire(line: bytes, keyring: Keyring) -> Approved:
     return Approved.from_wire(
         line,
         keyring,
+        reasons=Reasons.load(SPEC / "reasons.txt"),
         candidate=_Cart(),
         app="test-app",
         log_id="test",

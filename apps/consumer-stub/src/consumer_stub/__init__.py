@@ -20,6 +20,7 @@ from typing import Any, BinaryIO
 
 from audittrail.approved import Approved, GateError, InMemorySeenStore
 from audittrail.keyring import Keyring
+from audittrail.reasons import Reasons
 from audittrail.record import ParseError, canonical_bytes, parse_object
 
 
@@ -40,9 +41,12 @@ class Cart:
 class Consumer:
     """One consumer for one app and one log. `actions` holds every line it acted on, in order."""
 
-    def __init__(self, keyring: Keyring, *, app: str, log_id: str, max_age_s: int = 60) -> None:
-        """Hold the keyring and identity; start with nothing seen and nothing acted on."""
+    def __init__(
+        self, keyring: Keyring, reasons: Reasons, *, app: str, log_id: str, max_age_s: int = 60
+    ) -> None:
+        """Hold the keyring, reasons and identity; start with nothing seen and nothing acted on."""
         self._keyring = keyring
+        self._reasons = reasons
         self._app = app
         self._log_id = log_id
         self._max_age_s = max_age_s
@@ -58,6 +62,7 @@ class Consumer:
         approved = Approved.from_wire(
             line,
             self._keyring,
+            reasons=self._reasons,
             candidate=cart,
             app=self._app,
             log_id=self._log_id,
@@ -179,19 +184,24 @@ def deliveries(consumer: Consumer, source: BinaryIO) -> None:
 
 
 def deliveries_main() -> int:
-    """Take deliveries on standard input, from CONSUMER_KEYRING, CONSUMER_APP, CONSUMER_LOG_ID.
+    """Take deliveries on standard input; configured as `main` is, without the gate's address.
+
+    Reads CONSUMER_KEYRING, CONSUMER_REASONS, CONSUMER_APP and CONSUMER_LOG_ID.
 
     Does not contact the gate. A missing variable is a `KeyError` and no run.
     """
     env = os.environ
     keyring = Keyring.load(Path(env["CONSUMER_KEYRING"]))
-    consumer = Consumer(keyring, app=env["CONSUMER_APP"], log_id=env["CONSUMER_LOG_ID"])
+    reasons = Reasons.load(Path(env["CONSUMER_REASONS"]))
+    consumer = Consumer(keyring, reasons, app=env["CONSUMER_APP"], log_id=env["CONSUMER_LOG_ID"])
     deliveries(consumer, sys.stdin.buffer)
     return 0
 
 
 def main() -> int:
-    """Run the scenario from GATE_HOST, GATE_PORT, CONSUMER_KEYRING, CONSUMER_APP, CONSUMER_LOG_ID.
+    """Run the scenario against the gate at GATE_HOST and GATE_PORT.
+
+    Reads CONSUMER_KEYRING, CONSUMER_REASONS, CONSUMER_APP and CONSUMER_LOG_ID as well.
 
     Waits for the gate's /health first. A missing variable is a `KeyError` and no run.
     """
@@ -199,5 +209,6 @@ def main() -> int:
     host, port = env["GATE_HOST"], int(env["GATE_PORT"])
     wait_for_gate(host, port)
     keyring = Keyring.load(Path(env["CONSUMER_KEYRING"]))
-    consumer = Consumer(keyring, app=env["CONSUMER_APP"], log_id=env["CONSUMER_LOG_ID"])
+    reasons = Reasons.load(Path(env["CONSUMER_REASONS"]))
+    consumer = Consumer(keyring, reasons, app=env["CONSUMER_APP"], log_id=env["CONSUMER_LOG_ID"])
     return scenario(host, port, consumer)

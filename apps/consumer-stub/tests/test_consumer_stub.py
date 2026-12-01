@@ -17,11 +17,13 @@ import pytest
 from audittrail.approved import Approved, GateError
 from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
+from audittrail.reasons import Reasons
 from audittrail.record import Record
 from consumer_stub import Cart, Consumer, deliveries, fetch_receipt, scenario, tampered
 from gate_stub import APP, Gate, open_gate, serve
 
 LOG_ID = "skeleton"
+REASONS = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
 
 
 @pytest.fixture
@@ -30,13 +32,17 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     (tmp_path / "oracle.json").write_bytes(b'{"acct-1":100}\n')
-    return open_gate(tmp_path / "log", tmp_path / "keyring.json", LOG_ID, tmp_path / "oracle.json")
+    return open_gate(
+        tmp_path / "log", tmp_path / "keyring.json", LOG_ID, tmp_path / "oracle.json", REASONS
+    )
 
 
 @pytest.fixture
 def consumer(gate: Gate, tmp_path: Path) -> Consumer:
     """A consumer for the gate's app and log, with a fresh in-memory seen store."""
-    return Consumer(Keyring.load(tmp_path / "keyring.json"), app=APP, log_id=LOG_ID)
+    return Consumer(
+        Keyring.load(tmp_path / "keyring.json"), Reasons.load(REASONS), app=APP, log_id=LOG_ID
+    )
 
 
 GOOD = Cart({"account": "acct-1", "amount": 100})
@@ -94,10 +100,29 @@ def test_a_rejection_line_is_refused(gate: Gate, consumer: Consumer) -> None:
         consumer.act(line, other)
 
 
+def test_a_consumer_whose_reasons_file_lacks_the_code_refuses(gate: Gate, tmp_path: Path) -> None:
+    """Rule 1 (issue #29): the gate's receipt is good; this consumer's reasons file is not."""
+    line = gate.decide(GOOD.canonical_bytes())
+    other = Consumer(
+        Keyring.load(tmp_path / "keyring.json"),
+        Reasons.from_bytes(b"[v=1]\nR_ORACLE_MISMATCH\n"),
+        app=APP,
+        log_id=LOG_ID,
+    )
+    with pytest.raises(GateError, match="rule 1: reason"):
+        other.act(line, GOOD)
+    assert other.actions == []
+
+
 def test_a_consumer_for_another_app_refuses(gate: Gate, tmp_path: Path) -> None:
     """Rule 4: the receipt names the app it was issued for."""
     line = gate.decide(GOOD.canonical_bytes())
-    other = Consumer(Keyring.load(tmp_path / "keyring.json"), app="other-app", log_id=LOG_ID)
+    other = Consumer(
+        Keyring.load(tmp_path / "keyring.json"),
+        Reasons.load(REASONS),
+        app="other-app",
+        log_id=LOG_ID,
+    )
     with pytest.raises(GateError, match="rule 4"):
         other.act(line, GOOD)
 
@@ -206,7 +231,9 @@ def test_a_gate_that_answers_anything_but_200_yields_no_receipt(
 def test_a_consumer_for_another_log_refuses(gate: Gate, tmp_path: Path) -> None:
     """Rule 3: the receipt is meaningful only in its own log; the keyring's log must match too."""
     line = gate.decide(GOOD.canonical_bytes())
-    other = Consumer(Keyring.load(tmp_path / "keyring.json"), app=APP, log_id="other-log")
+    other = Consumer(
+        Keyring.load(tmp_path / "keyring.json"), Reasons.load(REASONS), app=APP, log_id="other-log"
+    )
     with pytest.raises(GateError, match="rule 3"):
         other.act(line, GOOD)
 

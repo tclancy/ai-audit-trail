@@ -27,6 +27,7 @@ from audittrail.approved import (
 )
 from audittrail.keyring import Keyring, KeyringError
 from audittrail.log import DecisionFields, Log, Receipt
+from audittrail.reasons import Reasons
 from audittrail.record import ZERO_HASH, Record, SchemaError, canonical_bytes, parse_object
 from audittrail.signing import DOMAIN_RECORD, SoftwareSigner
 
@@ -102,6 +103,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 def from_wire(line: bytes, keyring: Keyring, **overrides: Any) -> Approved:
     """`Approved.from_wire` with the approve vector's binding values unless overridden."""
     kwargs: dict[str, Any] = {
+        "reasons": Reasons.load(SPEC / "reasons.txt"),
         "candidate": Cart(),
         "app": "test-app",
         "log_id": "test",
@@ -216,6 +218,44 @@ def test_rule_1_rejects_an_approval_that_is_not_an_oracle_match(
     from_wire(resigned(approve_line), keyring)
     with pytest.raises(GateError, match="rule 1"):
         from_wire(resigned(approve_line, **change), keyring)
+
+
+@pytest.mark.parametrize(
+    "file",
+    [b"[v=2]\nR_ORACLE_MATCH\n", b"[v=1]\nR_ORACLE_MISMATCH\nR_BOOT\n"],
+    ids=["version-not-in-file", "code-not-in-section"],
+)
+def test_rule_1_rejects_a_reason_the_consumers_reasons_file_does_not_list(
+    approve_line: bytes, keyring: Keyring, clock: None, file: bytes
+) -> None:
+    """Issue #29: the approve vector, refused only because of the consumer's own reasons file.
+
+    The refusal leaves `request_id` unseen: the same store then accepts the same line under
+    a file that lists the code.
+    """
+    seen = InMemorySeenStore()
+    with pytest.raises(GateError, match="rule 1: reason"):
+        from_wire(approve_line, keyring, reasons=Reasons.from_bytes(file), seen=seen)
+    listed = Reasons.from_bytes(b"[v=1]\nR_ORACLE_MATCH\n")
+    assert from_wire(approve_line, keyring, reasons=listed, seen=seen).line == approve_line
+
+
+def test_rule_1_rejects_a_record_naming_a_reasons_version_the_file_lacks(
+    approve_line: bytes, keyring: Keyring, clock: None, dev: None
+) -> None:
+    """A correctly signed approval with `reason_v` 2 is refused under the committed file."""
+    from_wire(resigned(approve_line), keyring)
+    with pytest.raises(GateError, match="rule 1: reason"):
+        from_wire(resigned(approve_line, reason_v=2), keyring)
+
+
+def test_reasons_of_the_wrong_type_is_a_caller_bug(
+    approve_line: bytes, keyring: Keyring, clock: None
+) -> None:
+    """A path, a set of codes or None where a `Reasons` belongs is a `TypeError`, not a refusal."""
+    for bad in (SPEC / "reasons.txt", {"R_ORACLE_MATCH"}, None):
+        with pytest.raises(TypeError, match="reasons"):
+            from_wire(approve_line, keyring, reasons=bad)
 
 
 def test_rule_1_a_non_bytes_line_is_refused(keyring: Keyring, clock: None) -> None:
@@ -584,6 +624,7 @@ def receipt(tmp_path: Path, dev: None) -> Receipt:
         tmp_path,
         "test",
         SoftwareSigner("gate-test-1", seed("gate-test-1")),
+        reasons=Reasons.load(SPEC / "reasons.txt"),
         actor="spiffe://test.local/gate",
         template_hash="sha256:" + hashlib.sha256(b"test-template-v1").hexdigest(),
         model_id="test-model-1",

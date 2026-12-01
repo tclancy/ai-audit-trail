@@ -3,6 +3,7 @@
 from audittrail.approved import Approved, Candidate, GateError, InMemorySeenStore, SeenStore
 from audittrail.keyring import Key, Keyring, KeyringError
 from audittrail.log import DecisionFields, Log, LogUnavailable, Receipt
+from audittrail.reasons import Reasons, ReasonsError
 from audittrail.record import (
     MAX_LINE_BYTES,
     MAX_NESTING_DEPTH,
@@ -43,6 +44,8 @@ __all__ = [
     "MAX_NESTING_DEPTH",
     "ChainError",
     "ParseError",
+    "Reasons",
+    "ReasonsError",
     "Receipt",
     "Record",
     "RecordError",
