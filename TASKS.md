@@ -4,7 +4,7 @@ Agents: take the first unchecked item in the **current** milestone. One PR per i
 
 Humans: keep this file honest. Check items only when merged.
 
-## Current milestone: M0 — Contract and spine
+## Done: M0 — Contract and spine
 
 - [x] Repository created, Apache-2.0, cloned. (human)
 - [x] Scaffold: layout, `CLAUDE.md`, `TASKS.md`, `SPEC.md`, `PLAN.md`, package skeletons, CI skeleton, `spec/record.schema.json`, `spec/reasons.txt`, `spec/keyring.example.json`. (scaffold commit)
@@ -19,7 +19,7 @@ Humans: keep this file honest. Check items only when merged.
 - [X] `SECURITY.md`: the contact email is `tclancy@gmail.com`, in the file, as the route for reporters who cannot use GitHub. (Tom, 2026-10-11)
 - [X] M0 done check: CI green; every positive vector validates; every negative vector rejected with its check number; manifest check passes.
 
-## Next: M1 — Walking skeleton (see PLAN.md)
+## Done: M1 — Walking skeleton (see PLAN.md)
 
 - [X] `audittrail.Record` with regex validators for every string field (I8), strict parser (duplicate keys, floats, non-ASCII, unknown fields all rejected), JCS serialization, round-trip check, `sha256` hashing, zero-hash genesis. Tests against `spec/vectors/`.
 - [X] Nesting depth 5 and derived line length per SPEC §3.1/§3.2/§5 (issue #11): string-aware byte-level depth counter in `parse_line` and the line maximum derived from `STRING_RULES`/`INT_FIELDS` and pinned to 1398 by a test; the matching counter and bound in the Go checker's `roundTrips`, a value-type check in its `fieldsValid`, and its negative-vector count; the four §11 vectors from `tools/vectors-go` (regenerating `spec/vectors` and bumping the revision in `SPEC.md`'s title line: human); mutation diffs for both bounds.
@@ -33,6 +33,23 @@ Humans: keep this file honest. Check items only when merged.
 - [X] Narrated demo, five scenes: `demo/demo.sh` (≈80 lines) against `make skeleton`, printing what happened after each scene. The agent is a shell loop posting carts; the README says so and why (requests are untrusted bytes whoever produced them). Scenes: (1) cart matches oracle → approve, receipt, consumer acts — show record line and action line side by side; (2) same account, different amount → `R_ORACLE_MISMATCH`, consumer receives nothing; (3) scene-1 receipt delivered twice → refused by `SeenStore`, then with a different cart → refused by `cart_hash`; (4) `sed` one byte in the log → `audittrail-verify` exit 2 naming the line, restore → exit 4, checks 6–10 listed as not run; (5) oracle down, three carts → three `R_ORACLE_UNAVAILABLE`, zero approvals. Scene 6 (signed-but-unwritten receipt caught only by the reconciler) is added in M4. No anchors in the demo until M3. `make scenes` runs it (`make demo` is the M5 load demo, SPEC §10; issue #31); it is the M1 acceptance artifact a stranger can run.
 - [X] M1 done check per PLAN.md.
 
+## Current milestone: M2 — Verifier complete, heartbeats, rotation (see PLAN.md)
+
+Decisions already made on issues are named on the item they bind. An item that adds or changes a vector ends with a human running `make vectors` and bumping the revision in `SPEC.md`'s title line.
+
+- [ ] Verifier check 6 (SPEC §5): `boot` changes only at a `boot` record; `mono` non-decreasing within a `boot`; `ts` non-decreasing across the file set. Report it under `checks_run`. Tests read only `spec/`; mutation diff.
+- [ ] Verifier check 9 (SPEC §5, §3.5): the verifier's own strict reader of the reasons file, importing nothing from `audittrail`; the reasons file as a CLI input. Needs a human decision first: is a reasons file that fails §3.5 exit 3, as a keyring that fails §3.8 is (issue #30)? The `unknown-reason` vector then fails at check 9 with exit 2. Mutation diff.
+- [ ] Heartbeats in the library: `Log.heartbeat()` called from the request-serving loop, writing `since_hb`; the gate stub calls it on its cadence. `since_hb` counts decisions since the previous heartbeat and resets at a `boot` record (issue #49, option A; the SPEC sentence lands with this item).
+- [ ] Verifier check 7 (I5): `heartbeat_s` read from the most recent `boot` record; a gap over `2 × heartbeat_s` with no heartbeat between is a failure; staleness against the wall clock or `--now`. A gap that ends at a `boot` record is reported as a named finding and is not a failure (issue #47, option B; the SPEC sentence lands with this item). Mutation diff: drop staleness.
+- [ ] Key rotation (I14): `Log.rotate_key`, the `rotation` record signed by the old key, keyring windows; `Approved.from_wire` accepts a retired key only within `grace_s` of its `valid_to_seq` record's `ts`. Mutation diff: ignore windows.
+- [ ] Log rotation across files (SPEC §3.6): `Log` opens the next file, `fsync(dir)` after creating it, `seq` and `prev` continue; `Log.__init__` accepts a directory with more than the first file.
+- [ ] Boot self-check (I9): `Log.__init__` discards a trailing line that lacks `\n` and fails strict parse, writes `R_BOOT_TRUNCATED` with the byte count, and verifies the last `N` lines with the published `audittrail-verify` package. Tests: corrupt last line → raises; wrong keyring → raises; trailing partial line → discarded. Mutation diff: disable the boot verify.
+- [ ] Benchmark CI job: a `--no-fsync` fixture generator, cached as a CI artifact; reports records/s on 100k records and does not gate (SPEC §12.8).
+- [ ] Fast restart in compose: kill and restart the gate within 10 s and verify the resulting log. This needs a gate that can boot onto its own existing log, which the dev gate refuses today (a fresh key per boot).
+- [ ] M2 done check per PLAN.md.
+
+Already in place from M1, listed in PLAN.md under M2: exit codes 0/2/3/4, `prefix_unverified`, the isolated-venv verifier CI job, and the I15 apply-check.
+
 ## Later milestones
 
-M2 verifier complete + heartbeats + rotation · M3 anchors (MinIO) + Vault signer · M4 reconciler + consumer action log + demo scene 6 (`unlogged_approval`) · M5 test kit + compose demo · M6 Go stub + release · v0.2: typestate packages (`Untrusted → Candidate → Validated`) in Python, TypeScript, Rust, each proven against the `cart_hash` vectors. Details in `PLAN.md`.
+M3 anchors (MinIO) + Vault signer · M4 reconciler + consumer action log + demo scene 6 (`unlogged_approval`) · M5 test kit + compose demo · M6 Go stub + release · v0.2: typestate packages (`Untrusted → Candidate → Validated`) in Python, TypeScript, Rust, each proven against the `cart_hash` vectors. Details in `PLAN.md`.
