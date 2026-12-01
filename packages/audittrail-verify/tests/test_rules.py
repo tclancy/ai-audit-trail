@@ -6,6 +6,7 @@ input is a committed line or keyring from `spec/`, edited as a dict or as bytes 
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,8 @@ from audittrail_verify.canonical import (
 from audittrail_verify.checks import (
     Line,
     _check_4_prev,
+    _check_6_clocks,
+    _clock_problem,
     _signature_problem,
     _succession_problem,
 )
@@ -345,6 +348,69 @@ def test_the_json_schema_states_the_same_decision_rules() -> None:
     assert then["then"] == {
         "properties": {"oracle": {"const": "match"}, "reason": {"const": "R_ORACLE_MATCH"}}
     }
+
+
+# --- check 6: boot, mono, ts ------------------------------------------------------
+
+OTHER_BOOT = "01JAB000000000000000000001"
+
+
+def test_check_6_accepts_every_positive_vector_and_a_restart() -> None:
+    """Rising clocks pass; so does a `boot` record with a new `boot` id and `mono` back at 0."""
+    for name in ("decision-approve", "heartbeat", "anchor", "rotation"):
+        records = records_of(f"positive/{name}")
+        for previous, record in itertools.pairwise(records):
+            assert _clock_problem(previous, record) is None, name
+    genesis, decision = records_of("positive/decision-approve")
+    assert decision["boot"] != OTHER_BOOT and decision["mono"] > 0
+    restart = {**genesis, "boot": OTHER_BOOT, "mono": 0, "ts": decision["ts"]}
+    assert _clock_problem(decision, restart) is None
+    assert _clock_problem(decision, {**restart, "mono": 5}) is None
+
+
+def test_check_6_boot_changes_only_at_a_boot_record() -> None:
+    """A new `boot` id on a decision, heartbeat, anchor or rotation record is refused."""
+    genesis, decision = records_of("positive/decision-approve")
+    for record_type in ("decision", "heartbeat", "anchor", "rotation"):
+        moved = {**decision, "type": record_type, "boot": OTHER_BOOT}
+        assert (
+            _clock_problem(genesis, moved) == "boot changed at a record that is not a boot record"
+        )
+    assert _clock_problem(genesis, {**decision, "type": "boot", "boot": OTHER_BOOT}) is None
+
+
+def test_check_6_mono_never_falls_within_a_boot() -> None:
+    """Equal is allowed; one less is not, on a boot record too if it keeps the same `boot` id."""
+    genesis, decision = records_of("positive/decision-approve")
+    after = {**decision, "ts": decision["ts"]}
+    assert _clock_problem(decision, {**after, "mono": decision["mono"]}) is None
+    assert _clock_problem(decision, {**after, "mono": decision["mono"] - 1}) == (
+        "mono decreased within a boot"
+    )
+    same_boot = {**genesis, "ts": decision["ts"], "mono": decision["mono"] - 1}
+    assert _clock_problem(decision, same_boot) == "mono decreased within a boot"
+
+
+def test_check_6_ts_never_falls_even_across_a_restart() -> None:
+    """Equal is allowed; one millisecond earlier is not, and a new `boot` id does not excuse it."""
+    genesis, decision = records_of("positive/decision-approve")
+    assert decision["ts"] == "2026-10-10T00:00:01.000Z"
+    earlier = "2026-10-10T00:00:00.999Z"
+    assert _clock_problem(decision, {**decision, "ts": decision["ts"]}) is None
+    assert _clock_problem(decision, {**decision, "ts": earlier}) == "ts decreased"
+    restart = {**genesis, "boot": OTHER_BOOT, "mono": 0, "ts": earlier}
+    assert _clock_problem(decision, restart) == "ts decreased"
+
+
+def test_check_6_reports_the_first_bad_line_and_its_file(tmp_path: Path) -> None:
+    """`_check_6_clocks` names the record that broke the rule, not the one before it."""
+    records = records_of("positive/rotation")
+    lines = [Line("a.jsonl", n, b"") for n in range(1, len(records) + 1)]
+    assert _check_6_clocks(lines, records) is None
+    records[2] = {**records[2], "mono": 0}
+    failure = _check_6_clocks(lines, records)
+    assert failure is not None
+    assert (failure.check, failure.file, failure.line) == (6, "a.jsonl", 3)
 
 
 # --- keyring rules, one variant per rule ------------------------------------------
