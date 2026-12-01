@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/record.py b/packages/audittrail-log/src/audittrail/record.py
+index 52b2066..edacb44 100644
+--- a/packages/audittrail-log/src/audittrail/record.py
++++ b/packages/audittrail-log/src/audittrail/record.py
+@@ -296,8 +296,6 @@ def _validate_decision_rules(record: Record) -> None:
+         raise SchemaError("reason: a decision record cannot carry another type's reason")
+     if record.decision != "approve":
+         return
+-    if record.oracle != "match":
+-        raise SchemaError("oracle: an approval requires oracle == match")
+     if record.reason != "R_ORACLE_MATCH":
+         raise SchemaError("reason: an approval carries R_ORACLE_MATCH")
+ 

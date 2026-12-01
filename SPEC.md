@@ -1,4 +1,4 @@
-# ai-audit-trail — Specification v0.1 (revision 4, post-review)
+# ai-audit-trail — Specification v0.1 (revision 5, post-review)
 
 Repository: github.com/tclancy/ai-audit-trail. Python import roots: `audittrail`, `audittrail_verify`, `audittrail_testkit`.
 
@@ -127,6 +127,8 @@ A signature under one domain never verifies under another (invariant I11).
 | `anchor` | `reject` | `not_consulted` | `R_ANCHOR` | the head hash submitted | sha256 of the sink's `AnchorReceipt` line | marks that a submission was made |
 | `rotation` | `reject` | `not_consulted` | `R_KEY_ROTATION` | sha256 of ASCII `new_kid=<kid>` | zero-hash | signed by the **old** key; the next record is signed by the new key |
 
+A `decision` record that approves has `oracle` `match` and `reason` `R_ORACLE_MATCH`: nothing is approved unless the oracle was consulted and agreed (issue #28). A `decision` record never carries a reason this table gives to another type: `R_BOOT`, `R_BOOT_TRUNCATED`, `R_HEARTBEAT`, `R_ANCHOR`, `R_KEY_ROTATION` (issue #29). Both are check 2, and `Log.record` refuses to write a record that breaks either. Nothing here says which other reason a rejection carries.
+
 Every string field not listed above carries its normal value. On non-decision records (`boot`, `heartbeat`, `anchor`, `rotation`), `actor` is the gate's own identity and `app` is the literal `gate`.
 
 ### 3.5 Reasons file
@@ -245,7 +247,7 @@ The verifier package has no imports from `audittrail-log`. Its import root is `a
 
 A receipt proves that the gate's key signed a `decision` record. For a consumer to act on it, **all** of the following must hold, in any language:
 
-1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`.
+1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`. Schema valid includes the §3.4 rules for a `decision`, so a signed approval whose `oracle` is not `match`, or whose `reason` is not `R_ORACLE_MATCH`, is refused here (issue #28).
 2. `sig` verifies under the keyring key for `kid`, that key's `role == "gate"`, its window includes `seq`, and the key is not retired (a retired key is accepted only within `grace_s`, default 300, of its `valid_to_seq` record's `ts`).
 3. `log_id` equals the consumer's configured `log_id`. Staging receipts do not verify in production because the keyrings differ *and* the `log_id` differs.
 4. `app` equals the app the consumer is acting for.
@@ -342,7 +344,7 @@ Out of scope: collusion of gate owner + sink owner + verifier-package owner; phy
 Produced by an implementation that is **not** the Python under test (a ~100-line Go tool using a JCS library and `crypto/ed25519`), committed with a SHA-256 manifest; CI fails if any vector changes without a spec version bump.
 
 - Positive: genesis `boot`, decisions (approve/reject), heartbeat, anchor, rotation across two keys, a rotation across two files; each with `line`, `hash`, and the signature produced from the **published test seed** (Ed25519 is deterministic, so a second implementation proves it signs bit-identically).
-- Negative: duplicate key, `1.0`, `1e3`, `-0`, `0.5` (a JCS-canonical, correctly signed line with `mono` as a float; check 1, because a number that is not an integer literal fails the strict parse whether or not RFC 8785 would print it unchanged; issue #21), int ≥ 2^53, extra field, missing field, unknown reason, non-ASCII, unpaired surrogate escape, BOM, CRLF, trailing space, unsorted keys, zero-hash `prev` at seq 3, wrong domain (a decision signed under the anchor domain; check 5), wrong domain with the anchor-receipt domain (the same decision signed under the sink's domain; check 5; issue #21), retired `kid`, nested value (a JCS-canonical, correctly signed line with an object where an integer belongs, depth 2; check 2), brackets in string (a JCS-canonical, correctly signed line whose `model_id` is `{{{{{{`; check 2, by the regex), nested too deep (a JCS-canonical line of depth 6, that is a value five containers deep, within the length bound; check 1), line too long (a JCS-canonical line one byte over the §3.2 maximum, depth 1; check 1); each with expected check number and exit code.
+- Negative: duplicate key, `1.0`, `1e3`, `-0`, `0.5` (a JCS-canonical, correctly signed line with `mono` as a float; check 1, because a number that is not an integer literal fails the strict parse whether or not RFC 8785 would print it unchanged; issue #21), int ≥ 2^53, extra field, missing field, unknown reason (on a rejection, since an approval's reason is fixed by §3.4 and any other fails check 2 first; check 9), approval with `oracle` `mismatch` (check 2; issue #28), approval with a reason other than `R_ORACLE_MATCH` (check 2; issue #28), rejection with the type-reserved reason `R_HEARTBEAT` (check 2; issue #29), non-ASCII, unpaired surrogate escape, BOM, CRLF, trailing space, unsorted keys, zero-hash `prev` at seq 3, wrong domain (a decision signed under the anchor domain; check 5), wrong domain with the anchor-receipt domain (the same decision signed under the sink's domain; check 5; issue #21), retired `kid`, nested value (a JCS-canonical, correctly signed line with an object where an integer belongs, depth 2; check 2), brackets in string (a JCS-canonical, correctly signed line whose `model_id` is `{{{{{{`; check 2, by the regex), nested too deep (a JCS-canonical line of depth 6, that is a value five containers deep, within the length bound; check 1), line too long (a JCS-canonical line one byte over the §3.2 maximum, depth 1; check 1); each with expected check number and exit code.
 - Anchor submission and sink receipt under their domains.
 - A keyring file and a reasons file.
 - `spec/` is exempt from the I13 private-key grep, explicitly.
@@ -379,6 +381,10 @@ Three gaps surfaced by generating the §11 vectors, all resolved in favour of wh
 ## 14b. Post-debate clarifications (2026-10-11)
 
 Nesting depth and line length were silent in §3 and §5; the round-two adversarial review of the `Record` implementation showed two conforming parsers disagreeing on the check number in a window set by their own depth limits, which move between interpreter releases. Settled after a three-advocate debate and a judge (issue #11): depth bound 5 on record lines and on v0.2 Candidates, a derived line length, both counted over bytes before parsing. The number is a human-readability bound, not a parser default: this data moves to and from a model and must stay glanceable by a human. The four negative vectors named in §11 are added by the vector tool in the implementation change that follows, with the `SPEC.md` title-line revision bump that requires; the wire-format version `v` stays 1. Clarified the same day after review of the wording: depth is structural (brackets inside string literals do not count), the check-1 vectors are canonical lines so the bounds themselves are what they exercise, and the depth bound applies to every JCS object the verifier reads.
+
+## 14c. Decision-record rules (2026-11-30)
+
+§3.4 said a `decision` record's `oracle`, `decision` and `reason` were "as consulted" and "as decided" and tied none of them together, so a signed `approve` with `oracle` `mismatch` passed the verifier and `Approved.from_wire`. Settled by a human on issues #28 and #29: an approval is an oracle match with reason `R_ORACLE_MATCH`, and a decision never carries another type's reason. Three negative vectors are added (§11). The `unknown-reason` vector changes from an approval to a rejection, because an approval with an unknown reason now fails check 2 before check 9 is reached; its bytes change and its expected check does not. The wire-format version `v` stays 1. Whether a reason must be in the reasons file for a consumer to act (§6 rule 1, issue #29) is decided and follows in its own change.
 
 ## 15. Sources
 

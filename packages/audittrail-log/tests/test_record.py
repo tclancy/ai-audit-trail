@@ -254,6 +254,71 @@ def test_non_decision_types_fix_their_values(vectors_dir: Path) -> None:
         dataclasses.replace(boot, reason="R_PARSE")
 
 
+def reject_decision(vectors_dir: Path) -> Record:
+    """The rejecting decision of the `decision-reject` vector (oracle mismatch)."""
+    record = Record.from_line(log_lines(vectors_dir / "positive" / "decision-reject")[1])
+    assert record.type == "decision" and record.decision == "reject"
+    return record
+
+
+REASONS_FILE = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
+RESERVED_REASONS = ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
+CANARIES = ["pass", "fail", "not_run"]
+
+
+def reason_codes() -> list[str]:
+    """Every code line in `spec/reasons.txt`, in file order. Does not read section headers."""
+    lines = REASONS_FILE.read_text(encoding="ascii").splitlines()
+    codes = [line for line in lines if line.startswith("R_")]
+    assert len(codes) == 14 and "R_ORACLE_MATCH" in codes, codes
+    return codes
+
+
+NOT_A_MATCH_REASON = [c for c in reason_codes() if c != "R_ORACLE_MATCH"] + ["R_NOT_A_REASON"]
+"""Every committed code but the one an approval carries, and one code that is in no file."""
+
+
+@pytest.mark.parametrize("oracle", ["mismatch", "unavailable", "timeout", "not_consulted"])
+def test_an_approval_requires_an_oracle_match(vectors_dir: Path, oracle: str) -> None:
+    """Issue #28: no record approves unless the oracle matched, whatever `canary` says.
+
+    A rejection may carry any `oracle` value, and an approval any `canary`, so the refusal is
+    the pair's.
+    """
+    for canary in CANARIES:
+        approve = dataclasses.replace(approve_decision(vectors_dir), canary=canary)
+        with pytest.raises(SchemaError, match="oracle"):
+            dataclasses.replace(approve, oracle=oracle)
+    dataclasses.replace(reject_decision(vectors_dir), oracle=oracle)
+
+
+@pytest.mark.parametrize("reason", NOT_A_MATCH_REASON)
+def test_an_approval_carries_r_oracle_match_and_no_other_reason(
+    vectors_dir: Path, reason: str
+) -> None:
+    """Issue #28: an approval refuses every other code in the reasons file, and one in no file."""
+    for canary in CANARIES:
+        approve = dataclasses.replace(approve_decision(vectors_dir), canary=canary)
+        with pytest.raises(SchemaError, match="reason"):
+            dataclasses.replace(approve, reason=reason)
+
+
+@pytest.mark.parametrize("reason", [r for r in NOT_A_MATCH_REASON if r not in RESERVED_REASONS])
+def test_a_rejection_may_carry_any_reason_no_type_reserves(vectors_dir: Path, reason: str) -> None:
+    """The reasons file is not `Record`'s rule; nor is which reason a rejection has."""
+    dataclasses.replace(reject_decision(vectors_dir), reason=reason)
+    dataclasses.replace(reject_decision(vectors_dir), reason="R_ORACLE_MATCH")
+
+
+@pytest.mark.parametrize("reason", RESERVED_REASONS)
+def test_a_decision_never_carries_another_types_reason(vectors_dir: Path, reason: str) -> None:
+    """Issue #29: on a rejection, where no other rule names the reason, each is still refused."""
+    for oracle in ("match", "mismatch", "unavailable", "timeout", "not_consulted"):
+        reject = dataclasses.replace(reject_decision(vectors_dir), oracle=oracle)
+        with pytest.raises(SchemaError, match="another type"):
+            dataclasses.replace(reject, reason=reason)
+
+
 def test_wrong_python_type_in_a_string_field_is_rejected(vectors_dir: Path) -> None:
     """An int where a str belongs fails the field rule, not the regex."""
     change: dict[str, Any] = {"model_id": 7}

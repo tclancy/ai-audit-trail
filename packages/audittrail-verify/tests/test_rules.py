@@ -26,7 +26,7 @@ from audittrail_verify.checks import (
 )
 from audittrail_verify.cli import main
 from audittrail_verify.keyring import BadKeyring, Keyring, load_keyring
-from audittrail_verify.schema import ZERO_HASH, NotRecord, check_record
+from audittrail_verify.schema import TYPE_RESERVED_REASONS, ZERO_HASH, NotRecord, check_record
 
 VECTORS = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 
@@ -270,6 +270,81 @@ def test_boot_reason_and_genesis_shape_rules() -> None:
     with pytest.raises(NotRecord, match="seq 0"):
         check_record({**genesis, "cart_hash": decision["cart_hash"]})
     check_record({**decision, "seq": 7})
+
+
+REASONS_FILE = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
+RESERVED_REASONS = ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
+CANARIES = ["pass", "fail", "not_run"]
+
+
+def reason_codes() -> list[str]:
+    """Every code line in `spec/reasons.txt`, in file order. Does not read section headers."""
+    lines = REASONS_FILE.read_text(encoding="ascii").splitlines()
+    codes = [line for line in lines if line.startswith("R_")]
+    assert len(codes) == 14 and "R_ORACLE_MATCH" in codes, codes
+    return codes
+
+
+NOT_A_MATCH_REASON = [c for c in reason_codes() if c != "R_ORACLE_MATCH"] + ["R_NOT_A_REASON"]
+"""Every committed code but the one an approval carries, and one code that is in no file."""
+
+
+@pytest.mark.parametrize("oracle", ["mismatch", "unavailable", "timeout", "not_consulted"])
+def test_an_approval_requires_an_oracle_match(oracle: str) -> None:
+    """Issue #28: no record approves unless the oracle matched, whatever `canary` says."""
+    approve = records_of("positive/decision-approve")[1]
+    reject = records_of("positive/decision-reject")[1]
+    for canary in CANARIES:
+        check_record({**approve, "canary": canary})
+        with pytest.raises(NotRecord, match="oracle"):
+            check_record({**approve, "canary": canary, "oracle": oracle})
+    check_record({**reject, "oracle": oracle})
+
+
+@pytest.mark.parametrize("reason", NOT_A_MATCH_REASON)
+def test_an_approval_carries_r_oracle_match_and_no_other_reason(reason: str) -> None:
+    """Issue #28: an approval refuses every other code in the reasons file, and one in no file."""
+    approve = records_of("positive/decision-approve")[1]
+    for canary in CANARIES:
+        with pytest.raises(NotRecord, match="reason"):
+            check_record({**approve, "canary": canary, "reason": reason})
+
+
+@pytest.mark.parametrize("reason", [r for r in NOT_A_MATCH_REASON if r not in RESERVED_REASONS])
+def test_a_rejection_may_carry_any_reason_no_type_reserves(reason: str) -> None:
+    """Membership in the reasons file is check 9, not check 2; nor is a rejection's reason fixed."""
+    reject = records_of("positive/decision-reject")[1]
+    check_record({**reject, "reason": reason})
+    check_record({**reject, "reason": "R_ORACLE_MATCH"})
+
+
+@pytest.mark.parametrize("reason", RESERVED_REASONS)
+def test_a_decision_never_carries_another_types_reason(reason: str) -> None:
+    """Issue #29: on a rejection, where no other rule names the reason, each is still refused."""
+    reject = records_of("positive/decision-reject")[1]
+    for oracle in ("match", "mismatch", "unavailable", "timeout", "not_consulted"):
+        check_record({**reject, "oracle": oracle})
+        with pytest.raises(NotRecord, match="another type"):
+            check_record({**reject, "oracle": oracle, "reason": reason})
+
+
+def test_the_json_schema_states_the_same_decision_rules() -> None:
+    """`spec/record.schema.json` names the five reserved codes and the approval pair, exactly.
+
+    Reads the schema as JSON and compares values; does not run a JSON Schema validator, which
+    CI's schema job does over the vectors.
+    """
+    schema = json.loads((REASONS_FILE.parent / "record.schema.json").read_text(encoding="ascii"))
+    [clause] = [
+        c for c in schema["allOf"] if c["if"] == {"properties": {"type": {"const": "decision"}}}
+    ]
+    then = clause["then"]
+    assert then["properties"] == {"reason": {"not": {"enum": RESERVED_REASONS}}}
+    assert sorted(RESERVED_REASONS) == sorted(TYPE_RESERVED_REASONS)
+    assert then["if"] == {"properties": {"decision": {"const": "approve"}}}
+    assert then["then"] == {
+        "properties": {"oracle": {"const": "match"}, "reason": {"const": "R_ORACLE_MATCH"}}
+    }
 
 
 # --- keyring rules, one variant per rule ------------------------------------------

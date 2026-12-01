@@ -80,6 +80,11 @@ func (g *generator) signedNegatives() []vector {
 		g.genesisVariant("nested-too-deep", checkRoundTrip, func(f map[string]any) { f["mono"] = fiveDeep }),
 		g.lineTooLong(),
 		g.unknownReason(),
+		g.decisionVariant("approve-oracle-mismatch", func(f map[string]any) { f["oracle"] = "mismatch" }),
+		g.decisionVariant("approve-wrong-reason", func(f map[string]any) { f["reason"] = "R_POLICY_DENY" }),
+		g.decisionVariant("decision-reserved-reason", func(f map[string]any) {
+			f["oracle"], f["decision"], f["reason"] = "mismatch", "reject", "R_HEARTBEAT"
+		}),
 		g.zeroPrevAtSeq3(),
 		g.wrongDomain(),
 		g.wrongDomainAnchorReceipt(),
@@ -118,14 +123,29 @@ func (g *generator) lineTooLong() vector {
 }
 
 // unknownReason is genesis then a decision whose reason matches the regex but
-// is absent from reasons.txt section v=1.
+// is absent from reasons.txt section v=1. It rejects: an approval's reason is
+// fixed by SPEC §3.4, so an approval with any other reason fails check 2 and
+// would never reach check 9 (issues #28, #29).
 func (g *generator) unknownReason() vector {
 	c := g.newChain()
 	c.boot()
-	f := c.next("decision", decisionFields(true))
+	f := c.next("decision", decisionFields(false))
 	f["reason"] = "R_NOT_A_REASON"
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	return negative("unknown-reason", checkReason, jsonl(c.lines))
+}
+
+// decisionVariant is genesis then an approving decision with one change,
+// signed so the signature is valid for the changed contents. Each breaks one
+// SPEC §3.4 rule for decision records and nothing else (issues #28, #29): the
+// changed values all pass their §3.1 enum or regex and are in reasons.txt.
+func (g *generator) decisionVariant(name string, change func(map[string]any)) vector {
+	c := g.newChain()
+	c.boot()
+	f := c.next("decision", decisionFields(true))
+	change(f)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return negative(name, checkSchema, jsonl(c.lines))
 }
 
 // zeroPrevAtSeq3 is a valid chain whose record at seq 3 has a zero-hash prev.

@@ -147,6 +147,9 @@ _FIXED_BY_TYPE: dict[str, dict[str, str | int]] = {
 
 _BOOT_REASONS = frozenset({"R_BOOT", "R_BOOT_TRUNCATED"})
 
+_TYPE_RESERVED_REASONS = _BOOT_REASONS | frozenset({"R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"})
+"""SPEC §3.4: the reasons that belong to one non-decision type. A decision never carries one."""
+
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
 class Record:
@@ -277,6 +280,26 @@ def _validate_type_rules(record: Record) -> None:
             raise SchemaError(f"{name}: a {record.type} record fixes this value")
     if record.type == "boot" and record.reason not in _BOOT_REASONS:
         raise SchemaError("reason: a boot record carries R_BOOT or R_BOOT_TRUNCATED")
+    _validate_decision_rules(record)
+
+
+def _validate_decision_rules(record: Record) -> None:
+    """Apply SPEC §3.4 to a `decision`: no type-reserved reason; an approval is a match.
+
+    An approval has `oracle == "match"` and `reason == "R_ORACLE_MATCH"` (issue #28), so no
+    record says "approved although nothing matched". Does not check the reasons file, does not
+    say which reason a rejection carries, and does nothing for any other record type.
+    """
+    if record.type != "decision":
+        return
+    if record.reason in _TYPE_RESERVED_REASONS:
+        raise SchemaError("reason: a decision record cannot carry another type's reason")
+    if record.decision != "approve":
+        return
+    if record.oracle != "match":
+        raise SchemaError("oracle: an approval requires oracle == match")
+    if record.reason != "R_ORACLE_MATCH":
+        raise SchemaError("reason: an approval carries R_ORACLE_MATCH")
 
 
 def _validate_genesis_shape(record: Record) -> None:

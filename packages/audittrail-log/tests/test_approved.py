@@ -196,6 +196,28 @@ def test_rule_1_rejects_a_reject_record_and_a_non_decision_record(
         from_wire(vector_lines("positive/genesis-boot")[0], keyring)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"oracle": "mismatch"},
+        {"oracle": "timeout"},
+        {"reason": "R_POLICY_DENY"},
+        {"reason": "R_BOOT"},
+    ],
+    ids=["mismatch", "timeout", "wrong-reason", "reserved-reason"],
+)
+def test_rule_1_rejects_an_approval_that_is_not_an_oracle_match(
+    approve_line: bytes, keyring: Keyring, clock: None, dev: None, change: dict[str, str]
+) -> None:
+    """Signed by the gate key, bound, fresh and unseen: only SPEC §3.4 refuses it (issue #28).
+
+    The same line re-signed with no change is approved, so the refusal is the change's.
+    """
+    from_wire(resigned(approve_line), keyring)
+    with pytest.raises(GateError, match="rule 1"):
+        from_wire(resigned(approve_line, **change), keyring)
+
+
 def test_rule_1_a_non_bytes_line_is_refused(keyring: Keyring, clock: None) -> None:
     """A str, even of the right characters, is not wire bytes."""
     with pytest.raises(GateError):

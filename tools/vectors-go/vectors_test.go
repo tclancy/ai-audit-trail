@@ -76,8 +76,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 23 {
-		t.Fatalf("want 23 negative vectors, got %d", len(dirs))
+	if len(dirs) != 26 {
+		t.Fatalf("want 26 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -87,6 +87,72 @@ func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 		}
 		if got := firstFailingCheck(t, out, dir, readLog(t, dir)); got != want {
 			t.Errorf("%s: first failing check is %d, vector.expect says %d", filepath.Base(dir), got, want)
+		}
+	}
+}
+
+// TestDecisionRuleVectorsBreakOneRuleEach pins what each SPEC §3.4 decision
+// vector carries, so none can drift into breaking two rules or into a reason
+// that check 9 would refuse as well. unknown-reason is the reverse case: a
+// rejection that breaks no check-2 rule and carries a code in no section.
+func TestDecisionRuleVectorsBreakOneRuleEach(t *testing.T) {
+	out := generated(t)
+	reasons := reasonsV1(t)
+	cases := []struct {
+		name, decision, oracle, reason string
+		listed                         bool
+	}{
+		{"approve-oracle-mismatch", "approve", "mismatch", "R_ORACLE_MATCH", true},
+		{"approve-wrong-reason", "approve", "match", "R_POLICY_DENY", true},
+		{"decision-reserved-reason", "reject", "mismatch", "R_HEARTBEAT", true},
+		{"unknown-reason", "reject", "mismatch", "R_NOT_A_REASON", false},
+	}
+	for _, c := range cases {
+		lines := readLog(t, filepath.Join(out, "negative", c.name))
+		if len(lines) != 2 {
+			t.Fatalf("%s: %d lines, want genesis and one decision", c.name, len(lines))
+		}
+		o := parse(t, lines[1])
+		if o["type"] != "decision" || o["decision"] != c.decision || o["oracle"] != c.oracle || o["reason"] != c.reason {
+			t.Errorf("%s: got %v/%v/%v/%v", c.name, o["type"], o["decision"], o["oracle"], o["reason"])
+		}
+		if reasons[c.reason] != c.listed {
+			t.Errorf("%s: reason %s listed in reasons.txt = %v, want %v", c.name, c.reason, reasons[c.reason], c.listed)
+		}
+	}
+}
+
+// TestDecisionRulesHoldOverEveryReasonAndOracle runs the checker's SPEC §3.4
+// rule over every code in reasons.txt and every oracle value: an approval
+// holds only as match with R_ORACLE_MATCH, a rejection holds unless its
+// reason is one of the five type-reserved codes, and no other type is judged.
+func TestDecisionRulesHoldOverEveryReasonAndOracle(t *testing.T) {
+	reserved := []string{"R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"}
+	if len(typeReservedReasons) != len(reserved) {
+		t.Fatalf("typeReservedReasons has %d codes, want %d", len(typeReservedReasons), len(reserved))
+	}
+	isReserved := map[string]bool{}
+	for _, r := range reserved {
+		isReserved[r] = true
+	}
+	reasons := reasonsV1(t)
+	if len(reasons) != 14 {
+		t.Fatalf("reasons.txt [v=1] has %d codes, want 14", len(reasons))
+	}
+	reasons["R_NOT_A_REASON"] = true
+	for reason := range reasons {
+		for _, oracle := range []string{"match", "mismatch", "unavailable", "timeout", "not_consulted"} {
+			approve := map[string]any{"type": "decision", "decision": "approve", "oracle": oracle, "reason": reason}
+			if got, want := decisionRulesHold(approve), oracle == "match" && reason == "R_ORACLE_MATCH"; got != want {
+				t.Errorf("approve %s %s: holds = %v, want %v", oracle, reason, got, want)
+			}
+			reject := map[string]any{"type": "decision", "decision": "reject", "oracle": oracle, "reason": reason}
+			if got, want := decisionRulesHold(reject), !isReserved[reason]; got != want {
+				t.Errorf("reject %s %s: holds = %v, want %v", oracle, reason, got, want)
+			}
+			if !decisionRulesHold(map[string]any{"type": "heartbeat", "decision": "approve", "oracle": oracle, "reason": reason}) {
+				t.Errorf("heartbeat %s %s: judged by the decision rule", oracle, reason)
+			}
 		}
 	}
 }
@@ -199,8 +265,9 @@ func TestAnchorFilesVerifyUnderTheirOwnDomainsOnly(t *testing.T) {
 	}
 }
 
-// firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set and
-// integer range only), 3, 4, 5, 9 that the log fails, or 0 if none.
+// firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set,
+// integer range and the §3.4 decision rules only), 3, 4, 5, 9 that the log
+// fails, or 0 if none.
 func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 	t.Helper()
 	objs := make([]map[string]any, len(lines))
@@ -211,7 +278,7 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 		objs[i] = parse(t, l)
 	}
 	for _, o := range objs {
-		if !fieldsValid(o) {
+		if !fieldsValid(o) || !decisionRulesHold(o) {
 			return 2
 		}
 	}
@@ -356,7 +423,8 @@ var stringRules = func() map[string]*regexp.Regexp {
 
 // fieldsValid is the part of check 2 this test needs: exact field set, every
 // string matching its §3.1 rule, every number an integer in [0, 2^53), and
-// nothing else as a value. It does not check the §3.4 per-type values.
+// nothing else as a value. It does not check the §3.4 per-type values;
+// decisionRulesHold checks the ones for decision records.
 func fieldsValid(o map[string]any) bool {
 	if len(o) != len(recordFields) {
 		return false
@@ -385,6 +453,30 @@ func fieldsValid(o map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// typeReservedReasons are the codes SPEC §3.4 gives to one non-decision type.
+var typeReservedReasons = map[string]bool{
+	"R_BOOT": true, "R_BOOT_TRUNCATED": true, "R_HEARTBEAT": true,
+	"R_ANCHOR": true, "R_KEY_ROTATION": true,
+}
+
+// decisionRulesHold is the SPEC §3.4 rule for decision records: none carries a
+// type-reserved reason, and one that approves has oracle "match" and reason
+// "R_ORACLE_MATCH". It says nothing about any other record type, and does not
+// check the other per-type values.
+func decisionRulesHold(o map[string]any) bool {
+	if o["type"] != "decision" {
+		return true
+	}
+	reason, _ := o["reason"].(string)
+	if typeReservedReasons[reason] {
+		return false
+	}
+	if o["decision"] != "approve" {
+		return true
+	}
+	return o["oracle"] == "match" && reason == "R_ORACLE_MATCH"
 }
 
 // sigValid checks obj's sig over DOMAIN || JCS(obj without sig).

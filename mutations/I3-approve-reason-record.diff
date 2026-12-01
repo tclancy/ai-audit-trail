@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/record.py b/packages/audittrail-log/src/audittrail/record.py
+index 52b2066..8ef59b1 100644
+--- a/packages/audittrail-log/src/audittrail/record.py
++++ b/packages/audittrail-log/src/audittrail/record.py
+@@ -298,8 +298,6 @@ def _validate_decision_rules(record: Record) -> None:
+         return
+     if record.oracle != "match":
+         raise SchemaError("oracle: an approval requires oracle == match")
+-    if record.reason != "R_ORACLE_MATCH":
+-        raise SchemaError("reason: an approval carries R_ORACLE_MATCH")
+ 
+ 
+ def _validate_genesis_shape(record: Record) -> None:
