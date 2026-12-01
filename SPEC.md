@@ -135,6 +135,8 @@ Every string field not listed above carries its normal value. On non-decision re
 
 `reasons.txt`, ASCII, sections headed `[v=N]`, one code per line. The verifier loads all sections; a record's `reason` must appear in its `reason_v` section; unknown version or code → failure.
 
+The file is read strictly. It ends with `\n`, and every line is exactly one of: a comment, which starts with `#`; a section header `[v=N]`, with `N` an integer in `[0, 2^53)` written without a sign or leading zeros; or a code matching the §3.1 `reason` regex. A reader refuses the whole file on anything else, including a blank line, a space before or after a code, `\r`, a code before the first header, a repeated header, a code repeated within its section, a section with no codes, and a file with no section. Nothing is trimmed or skipped. A file that is refused lists no codes: the gate does not boot and the consumer approves nothing (issue #29).
+
 ### 3.6 Log files and rotation
 
 JSON Lines, UTF-8 (ASCII in practice), `\n` terminated. Files are named `<log_id>.<first_seq:016d>.jsonl`. Rotation is performed **only** by `Log` (never by external logrotate): it writes a `rotation`-free boundary (no special record; `seq` simply continues), fsyncs the old file, creates the new file, fsyncs the directory. The verifier accepts an ordered list of files and requires `seq` continuity across them.
@@ -190,7 +192,7 @@ class FileAnchorSink(AnchorSink)    # dev; separate directory, separate OS user 
 class S3ObjectLockSink(AnchorSink)  # works against MinIO (compose) and AWS S3; PutObject-only credentials
 
 class Log:
-    def __init__(self, dir, log_id, signer, anchor, keyring_path,
+    def __init__(self, dir, log_id, signer, anchor, keyring_path, reasons,
                  heartbeat_s=60, anchor_every=1000, anchor_max_s=900): ...
     def record(self, fields: DecisionFields) -> Receipt   # the only write path for decisions
     def heartbeat(self) -> Receipt
@@ -204,11 +206,16 @@ class Receipt:          # @final; __slots__; unpicklable; bytes of one decision 
     entry: Record
     def verify(self, keyring: Keyring) -> bool
 
+class Reasons:          # a reasons file, read strictly (§3.5); built only from the file's bytes
+    @classmethod
+    def load(cls, path) -> "Reasons"
+    def contains(self, reason: str, reason_v: int) -> bool
+
 class Approved:         # see §6 for the wire-level rules this enforces
     @classmethod
-    def from_wire(cls, line: bytes, keyring: Keyring, *, candidate: Candidate,
-                  app: str, log_id: str, max_age_s: int, seen: SeenStore,
-                  skew_s: int = 60) -> "Approved"
+    def from_wire(cls, line: bytes, keyring: Keyring, *, reasons: Reasons,
+                  candidate: Candidate, app: str, log_id: str, max_age_s: int,
+                  seen: SeenStore, skew_s: int = 60) -> "Approved"
 
 def build_index(files, sqlite_path) -> None
 ```
@@ -218,6 +225,7 @@ Behavioral rules (each pinned in §7):
 - `Log.record` takes a file lock, reads the last complete line **from disk**, computes `prev`, writes the line, `fsync(fd)`, releases. If the in-memory head and disk head disagree → raise. On an empty current file while an earlier file for this `log_id` exists → raise (never re-genesis).
 - `Log.record` raises `LogUnavailable` on any failure and never returns a partial result. It also raises if more than `anchor_max_s` has elapsed since the last successful anchor (§12.1).
 - `Log` never writes a `ts` earlier than the head's. While the gate's wall clock is behind the head's `ts`, every write raises `LogUnavailable`; writes resume once the clock reaches it. `ts` is never clamped or otherwise adjusted: a record's `ts` is what the gate's clock said, and a refusal is the only response to a clock that stepped back (issue #48). Hosts should slew their clocks rather than step them.
+- `Log` asks its `Reasons` before signing any record, the `boot` record included: a `reason` not listed in the section the record names in `reason_v` raises `LogUnavailable` and nothing is signed or written. A gate whose reasons file does not list `R_BOOT` opens no log (issue #29).
 - Boot: `Log.__init__` discards a trailing line that lacks `\n` **and** fails strict parse, then verifies the last `N` lines (chain + signatures + schema, via the published `audittrail-verify` package at a pinned version, never a vendored copy), then writes a `boot` record (`R_BOOT_TRUNCATED` with the byte count if anything was discarded). It does not read the sink; fork detection is the external verifier's job.
 - `anchor_every` counts `decision` records only.
 - Rotation per §3.6; `fsync(dir)` after creating a file.
@@ -247,7 +255,7 @@ The verifier package has no imports from `audittrail-log`. Its import root is `a
 
 A receipt proves that the gate's key signed a `decision` record. For a consumer to act on it, **all** of the following must hold, in any language:
 
-1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`. Schema valid includes the §3.4 rules for a `decision`, so a signed approval whose `oracle` is not `match`, or whose `reason` is not `R_ORACLE_MATCH`, is refused here (issue #28).
+1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`. Schema valid includes the §3.1 rule that `reason` is listed in section `reason_v` of the reasons file, checked against the consumer's own copy of that file: a record naming a version or a code the consumer's file does not list is refused (issue #29). Schema valid also includes the §3.4 rules for a `decision`, so a signed approval whose `oracle` is not `match`, or whose `reason` is not `R_ORACLE_MATCH`, is refused here (issue #28).
 2. `sig` verifies under the keyring key for `kid`, that key's `role == "gate"`, its window includes `seq`, and the key is not retired (a retired key is accepted only within `grace_s`, default 300, of its `valid_to_seq` record's `ts`).
 3. `log_id` equals the consumer's configured `log_id`. Staging receipts do not verify in production because the keyrings differ *and* the `log_id` differs.
 4. `app` equals the app the consumer is acting for.
@@ -385,6 +393,10 @@ Nesting depth and line length were silent in §3 and §5; the round-two adversar
 ## 14c. Decision-record rules (2026-11-30)
 
 §3.4 said a `decision` record's `oracle`, `decision` and `reason` were "as consulted" and "as decided" and tied none of them together, so a signed `approve` with `oracle` `mismatch` passed the verifier and `Approved.from_wire`. Settled by a human on issues #28 and #29: an approval is an oracle match with reason `R_ORACLE_MATCH`, and a decision never carries another type's reason. Three negative vectors are added (§11). The `unknown-reason` vector changes from an approval to a rejection, because an approval with an unknown reason now fails check 2 before check 9 is reached; its bytes change and its expected check does not. The wire-format version `v` stays 1. Whether a reason must be in the reasons file for a consumer to act (§6 rule 1, issue #29) is decided and follows in its own change.
+
+## 14d. Reasons-file membership for the gate and the consumer (2026-11-30)
+
+§3.1 said `reason` "must exist in the reasons file at `reason_v`" and §6 rule 1 said "schema valid", which left a consumer reading §6 alone unable to tell whether to check, and `Approved.from_wire` had no way to receive the file. Settled by a human on issue #29, decision 1: membership is part of rule 1. `Approved.from_wire` and `Log` each take a `Reasons` (§4), and §3.5 now states the file format exactly, because two readers that disagree about a blank line disagree about which codes exist. No vector changes: `unknown-reason` already covers the verifier's check 9, which is unchanged and still not implemented in Python.
 
 ## 15. Sources
 
