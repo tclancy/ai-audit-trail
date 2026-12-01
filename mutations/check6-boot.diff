@@ -1,0 +1,14 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index ba3039c..abce652 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -225,8 +225,7 @@ def _check_6_clocks(lines: list[Line], records: list[dict[str, Any]]) -> Failure
+ def _clock_problem(previous: dict[str, Any], record: dict[str, Any]) -> str | None:
+     """Return why `record` may not follow `previous` under check 6, or None. Reads no clock."""
+     if record["boot"] != previous["boot"]:
+-        if record["type"] != "boot":
+-            return "boot changed at a record that is not a boot record"
++        pass
+     elif record["mono"] < previous["mono"]:
+         return "mono decreased within a boot"
+     if record["ts"] < previous["ts"]:

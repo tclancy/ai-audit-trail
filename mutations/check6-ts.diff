@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index ba3039c..6f36a31 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -229,8 +229,6 @@ def _clock_problem(previous: dict[str, Any], record: dict[str, Any]) -> str | No
+             return "boot changed at a record that is not a boot record"
+     elif record["mono"] < previous["mono"]:
+         return "mono decreased within a boot"
+-    if record["ts"] < previous["ts"]:
+-        return "ts decreased"
+     return None
+ 
+ 
