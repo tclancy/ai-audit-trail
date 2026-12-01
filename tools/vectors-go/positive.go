@@ -19,6 +19,7 @@ func (g *generator) positiveVectors() []vector {
 		g.anchorVector(),
 		g.rotationVector(),
 		g.rotationTwoFilesVector(),
+		g.restartVector(),
 	}
 }
 
@@ -66,6 +67,24 @@ func (g *generator) anchorVector() vector {
 	v.files["submission.json"] = concat(submission, "\n")
 	v.files[fmt.Sprintf("anchors/%s/%016d.json", logID, headSeq)] = concat(receipt, "\n")
 	return v
+}
+
+// restartVector is genesis, a decision, a second boot record with a new boot
+// id and mono back at 0, then a decision under the new boot id. A boot record
+// is the one place SPEC §5 check 6 lets boot change and mono fall; ts keeps
+// rising across it (issue #60).
+func (g *generator) restartVector() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.add("boot", map[string]any{
+		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
+		"boot": secondBootULID, "mono": int64(0),
+	})
+	f := c.next("decision", decisionFields(true))
+	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return positive("restart", c)
 }
 
 // rotationChain is genesis, a decision, rotation to gate-test-2 at

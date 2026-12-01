@@ -9,17 +9,19 @@ import (
 
 // Fixed synthetic values. Nothing here is generated at run time.
 const (
-	logID       = "test"
-	kidGate1    = "gate-test-1"
-	kidGate2    = "gate-test-2"
-	kidSink     = "sink-test-1"
-	bootULID    = "01JAB000000000000000000000"
-	gateActor   = "spiffe://test.local/gate"
-	appActor    = "spiffe://test.local/app/test-app"
-	appID       = "test-app"
-	modelID     = "test-model-1"
-	rotationSeq = 2
-	bootConfig  = "heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
+	logID    = "test"
+	kidGate1 = "gate-test-1"
+	kidGate2 = "gate-test-2"
+	kidSink  = "sink-test-1"
+	bootULID = "01JAB000000000000000000000"
+	// secondBootULID is the gate incarnation after a restart (issue #60).
+	secondBootULID = "01JAB000000000000000000001"
+	gateActor      = "spiffe://test.local/gate"
+	appActor       = "spiffe://test.local/app/test-app"
+	appID          = "test-app"
+	modelID        = "test-model-1"
+	rotationSeq    = 2
+	bootConfig     = "heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
 	// candidate is the canonical bytes of the Candidate every decision binds to.
 	candidate = `{"account":"acct-0001","amount":100}`
 )

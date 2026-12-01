@@ -72,7 +72,7 @@ jobs:
             # Byte-level negatives (BOM, CRLF, trailing space, unsorted keys, duplicate key, float, exponent, -0, non-ASCII, surrogate)
             # are still schema-valid JSON once parsed; only the round-trip check (SPEC §5 check 1) rejects them.
             check=$(sed -n 's/^check=\([0-9]*\) .*/\1/p' "$d/vector.expect")
-            if [ "$rejected" -eq 0 ] && [ "$check" != "1" ] && [ "$check" != "4" ] && [ "$check" != "5" ] && [ "$check" != "9" ]; then
+            if [ "$rejected" -eq 0 ] && [ "$check" != "1" ] && [ "$check" != "4" ] && [ "$check" != "5" ] && [ "$check" != "6" ] && [ "$check" != "9" ]; then
               echo "negative vector $(basename "$d") expects check $check but the schema accepted every line"; exit 1
             fi
           done
