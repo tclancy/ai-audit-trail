@@ -135,7 +135,7 @@ Every string field not listed above carries its normal value. On non-decision re
 
 `reasons.txt`, ASCII, sections headed `[v=N]`, one code per line. The verifier loads all sections; a record's `reason` must appear in its `reason_v` section; unknown version or code → failure.
 
-The file is read strictly. It ends with `\n`, and every line is exactly one of: a comment, which starts with `#`; a section header `[v=N]`, with `N` an integer in `[0, 2^53)` written without a sign or leading zeros; or a code matching the §3.1 `reason` regex. A reader refuses the whole file on anything else, including a blank line, a space before or after a code, `\r`, a code before the first header, a repeated header, a code repeated within its section, a section with no codes, and a file with no section. Nothing is trimmed or skipped. A file that is refused lists no codes: the gate does not boot and the consumer approves nothing (issue #29).
+The file is read strictly. Every byte is printable ASCII (`0x20` to `0x7E`) or the `\n` that ends a line, in comments too. It ends with `\n`, and every line is exactly one of: a comment, which starts with `#`; a section header `[v=N]`, with `N` an integer in `[0, 2^53)` written without a sign or leading zeros; or a code matching the §3.1 `reason` regex. A reader refuses the whole file on anything else, including a blank line, a space before or after a code, `\r` or a tab anywhere, a code before the first header, a repeated header, a code repeated within its section, a section with no codes, and a file with no section. Nothing is trimmed or skipped. A file that is refused lists no codes: the gate does not boot and the consumer approves nothing (issue #29).
 
 ### 3.6 Log files and rotation
 

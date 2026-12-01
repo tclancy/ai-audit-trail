@@ -158,8 +158,9 @@ func TestDecisionRulesHoldOverEveryReasonAndOracle(t *testing.T) {
 }
 
 // TestParseReasonsIsStrict pins SPEC §3.5 for this tool's own reader: the
-// committed file parses, and each malformed variant is refused whole. The
-// Python reader has the same cases in its own tests; neither imports the other.
+// committed file parses, each malformed file is refused, and one bad line
+// among valid lines refuses the whole file. The Python reader has its own
+// tables of the same kind; neither imports the other.
 func TestParseReasonsIsStrict(t *testing.T) {
 	good, err := parseReasons([]byte("# c\n[v=1]\nR_BOOT\nR_PARSE\n[v=2]\nR_BOOT\n"))
 	if err != nil || !good["1"]["R_PARSE"] || good["2"]["R_PARSE"] || !good["2"]["R_BOOT"] {
@@ -191,6 +192,25 @@ func TestParseReasonsIsStrict(t *testing.T) {
 	for name, data := range bad {
 		if got, err := parseReasons([]byte(data)); err == nil {
 			t.Errorf("%s: accepted as %v", name, got)
+		}
+	}
+	among := func(line string) []byte {
+		return []byte("[v=1]\nR_BOOT\n" + line + "\nR_ANCHOR\n[v=2]\nR_BOOT\n")
+	}
+	for _, line := range []string{"# a comment", "#", "R_PARSE", "[v=3]"} {
+		if _, err := parseReasons(among(line)); err != nil {
+			t.Errorf("valid line %q among valid lines: %v", line, err)
+		}
+	}
+	badLines := []string{
+		"", " R_PARSE", "R_PARSE ", "R_PARSE\r", "r_parse", "R_" + strings.Repeat("A", 41), "R_BOOT",
+		" # note", "\t# note", "# note\r", "# a\tb", "# a\x00b", "# a\x0cb", "# a\x7fb", "# caf\xc3\xa9",
+		"[v=03]", "[v=-3]", "[v=+3]", "[v = 3]", "[v=3]x", "[v=3] ", "[v=3]\r", "[v=1]",
+		"[v=9007199254740992]", "[v=10000000000000000]",
+	}
+	for _, line := range badLines {
+		if got, err := parseReasons(among(line)); err == nil {
+			t.Errorf("bad line %q among valid lines: accepted as %v", line, got)
 		}
 	}
 	if _, err := parseReasons([]byte("[v=9007199254740991]\nR_BOOT\n")); err != nil {

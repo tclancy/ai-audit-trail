@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import MappingProxyType
 from typing import NoReturn, final
 
 from audittrail.record import SchemaError, validate_string_field
@@ -29,7 +30,7 @@ class Reasons:
 
     __slots__ = ("_sections",)
 
-    _sections: dict[int, frozenset[str]]
+    _sections: MappingProxyType[int, frozenset[str]]
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         """Refuse direct construction; a `Reasons` comes from a file's bytes."""
@@ -60,24 +61,24 @@ class Reasons:
     def from_bytes(cls, data: bytes) -> Reasons:
         """Build from the whole file's bytes, trailing newline included.
 
-        Every line is one of three things: a comment starting with `#`, a section header
-        `[v=N]`, or a code matching the §3.1 `reason` rule. Raises `ReasonsError` on anything
-        else: a non-ASCII byte, a blank line, a space around a code, a last line without its
-        newline, a code before the first header, a repeated header, a code repeated within its
-        section, a section with no codes, or a file with no section. Does not trim or skip
+        Every byte is printable ASCII or the newline that ends a line, and every line is one
+        of three things: a comment starting with `#`, a section header `[v=N]`, or a code
+        matching the §3.1 `reason` rule. Raises `ReasonsError` on anything else: any other byte
+        anywhere, comments included (a tab, a carriage return, NUL), a blank line, a space
+        around a code, a last line without its newline, a code before the first header, a
+        repeated header, a code repeated within its section, a section with no codes, or a
+        file with no section. Does not trim or skip
         anything, and does not compare sections with each other.
         """
         if type(data) is not bytes:
             raise ReasonsError("reasons file is not bytes")
         if not data.endswith(b"\n"):
             raise ReasonsError("reasons file does not end with a newline")
-        try:
-            text = data.decode("ascii")
-        except UnicodeDecodeError as e:
-            raise ReasonsError("reasons file is not ASCII") from e
-        sections = _sections_of(text[:-1].split("\n"))
+        if any(byte != 0x0A and not 0x20 <= byte <= 0x7E for byte in data):
+            raise ReasonsError("reasons file has a byte that is not printable ASCII or newline")
+        sections = _sections_of(data[:-1].decode("ascii").split("\n"))
         self = object.__new__(cls)
-        object.__setattr__(self, "_sections", sections)
+        object.__setattr__(self, "_sections", MappingProxyType(sections))
         return self
 
     @classmethod

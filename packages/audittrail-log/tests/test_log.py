@@ -408,6 +408,64 @@ def test_no_log_opens_under_a_reasons_file_that_does_not_list_its_boot_reason(
         log.record(approve())
 
 
+class CountingSigner:
+    """gate-test-1 that counts how many times it was asked to sign."""
+
+    def __init__(self) -> None:
+        """Wrap a dev signer; start at zero."""
+        self._inner = SoftwareSigner("gate-test-1", seed("gate-test-1"))
+        self.kid = self._inner.kid
+        self.calls = 0
+
+    def sign(self, domain: bytes, data: bytes) -> bytes:
+        """Count the call, then sign."""
+        self.calls += 1
+        return self._inner.sign(domain, data)
+
+
+def log_with(tmp_path: Path, signer: object, file: bytes) -> Log:
+    """A Log on `tmp_path` under a reasons file with exactly these bytes."""
+    return Log(
+        tmp_path,
+        "test",
+        signer,  # type: ignore[arg-type]
+        reasons=Reasons.from_bytes(file),
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+    )
+
+
+def test_a_record_with_an_unlisted_reason_is_never_given_to_the_signer(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Issue #29: refused before signing at genesis, at a decision, and at a boot on a log.
+
+    The signer is asked once per record written and never for a refused one, so no signature
+    over an unlisted reason exists anywhere.
+    """
+    counting = CountingSigner()
+    with pytest.raises(LogUnavailable):
+        log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 0
+    log = log_with(tmp_path, counting, b"[v=1]\nR_BOOT\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 1
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    assert counting.calls == 1
+    log.record(reject())
+    assert counting.calls == 2
+    f = tmp_path / "test.0000000000000000.jsonl"
+    before = f.read_bytes()
+    with pytest.raises(LogUnavailable):
+        log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 2
+    assert f.read_bytes() == before
+    log_with(tmp_path, counting, b"[v=1]\nR_BOOT\n")
+    assert counting.calls == 3 and len(lines_of(tmp_path)) == 3
+
+
 def test_log_init_refuses_reasons_of_the_wrong_type(tmp_path: Path, signer: SoftwareSigner) -> None:
     """A path where a `Reasons` belongs is a `TypeError` before any file exists."""
     with pytest.raises(TypeError, match="reasons"):
