@@ -16,12 +16,14 @@ from pathlib import Path
 import pytest
 from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
+from audittrail.reasons import ReasonsError
 from audittrail.record import ZERO_HASH, Record, canonical_bytes
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
 from gate_stub import APP, MAX_BODY_BYTES, MAX_ORACLE_BYTES, Gate, open_gate, serve
 
 ORACLE_FILE = b'{"acct-1":100}\n'
+REASONS = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
 """The oracle file the tests start from: one canonical line, account to allowed amount."""
 
 
@@ -42,7 +44,7 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     (tmp_path / "log").mkdir()
     (tmp_path / "oracle.json").write_bytes(ORACLE_FILE)
     return open_gate(
-        tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json"
+        tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json", REASONS
     )
 
 
@@ -140,7 +142,9 @@ def test_the_gate_cannot_open_outside_dev(tmp_path: Path, monkeypatch: pytest.Mo
     """Without `AUDITTRAIL_DEV=1` there is no signer and so no gate (I12)."""
     monkeypatch.delenv("AUDITTRAIL_DEV", raising=False)
     with pytest.raises(RuntimeError):
-        open_gate(tmp_path, tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json")
+        open_gate(
+            tmp_path, tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json", REASONS
+        )
 
 
 @pytest.fixture
@@ -234,10 +238,38 @@ def test_a_second_gate_on_the_same_log_is_refused_and_leaves_the_keyring_alone(
     receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
     before = (tmp_path / "keyring.json").read_bytes()
     with pytest.raises(LogUnavailable, match="genesis only"):
-        open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json")
+        open_gate(
+            tmp_path / "log",
+            tmp_path / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
+        )
     assert (tmp_path / "keyring.json").read_bytes() == before
     Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
     assert log_lines(tmp_path) == 2
+
+
+@pytest.mark.parametrize("content", [None, b"[v=1]\nR_ORACLE_MATCH\n", b"not a reasons file\n"])
+def test_a_gate_without_a_usable_reasons_file_does_not_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes | None
+) -> None:
+    """Missing, lacking `R_BOOT`, or malformed: no log file and no keyring are left behind."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    reasons_path = tmp_path / "reasons.txt"
+    if content is not None:
+        reasons_path.write_bytes(content)
+    with pytest.raises((OSError, ReasonsError, LogUnavailable)):
+        open_gate(
+            tmp_path / "log",
+            tmp_path / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            reasons_path,
+        )
+    assert not list((tmp_path / "log").iterdir())
+    assert not (tmp_path / "keyring.json").exists()
 
 
 def test_no_keyring_is_written_for_a_log_that_did_not_boot(
@@ -247,7 +279,11 @@ def test_no_keyring_is_written_for_a_log_that_did_not_boot(
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     with pytest.raises(LogUnavailable):
         open_gate(
-            tmp_path / "missing", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json"
+            tmp_path / "missing",
+            tmp_path / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
         )
     assert not (tmp_path / "keyring.json").exists()
 
@@ -387,7 +423,9 @@ def test_an_oracle_path_with_a_nul_byte_is_unavailable(
     cart is still rejected and logged, and nothing but `LogUnavailable` leaves `decide`."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
-    gate = open_gate(tmp_path / "log", tmp_path / "keyring.json", "skeleton", Path("a\x00b"))
+    gate = open_gate(
+        tmp_path / "log", tmp_path / "keyring.json", "skeleton", Path("a\x00b"), REASONS
+    )
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
 
 

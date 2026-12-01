@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 545c44d..d3dd80a 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -314,8 +314,6 @@ class Log:
+             "prev": prev,
+             **specific,
+         }
+-        if not self._reasons.contains(fields["reason"], REASON_V):
+-            raise SchemaError("reason: not in the reasons file at reason_v")
+         signature = _signature_of(self._signer, canonical_bytes(fields))
+         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
+         return Record(**fields).line()

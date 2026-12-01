@@ -7,7 +7,6 @@ package main
 // wrong bytes in memory still has to survive a round trip through disk.
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -17,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,6 +154,67 @@ func TestDecisionRulesHoldOverEveryReasonAndOracle(t *testing.T) {
 				t.Errorf("heartbeat %s %s: judged by the decision rule", oracle, reason)
 			}
 		}
+	}
+}
+
+// TestParseReasonsIsStrict pins SPEC §3.5 for this tool's own reader: the
+// committed file parses, each malformed file is refused, and one bad line
+// among valid lines refuses the whole file. The Python reader has its own
+// tables of the same kind; neither imports the other.
+func TestParseReasonsIsStrict(t *testing.T) {
+	good, err := parseReasons([]byte("# c\n[v=1]\nR_BOOT\nR_PARSE\n[v=2]\nR_BOOT\n"))
+	if err != nil || !good["1"]["R_PARSE"] || good["2"]["R_PARSE"] || !good["2"]["R_BOOT"] {
+		t.Fatalf("well-formed file: %v %v", good, err)
+	}
+	bad := map[string]string{
+		"empty":               "",
+		"no-final-newline":    "[v=1]\nR_BOOT",
+		"non-ascii":           "[v=1]\nR_BOOT\n# caf\u00e9\n",
+		"blank-line":          "[v=1]\n\nR_BOOT\n",
+		"trailing-blank-line": "[v=1]\nR_BOOT\n\n",
+		"crlf":                "[v=1]\r\nR_BOOT\r\n",
+		"leading-space":       "[v=1]\n R_BOOT\n",
+		"trailing-space":      "[v=1]\nR_BOOT \n",
+		"indented-comment":    "[v=1]\nR_BOOT\n # note\n",
+		"lowercase-code":      "[v=1]\nr_boot\n",
+		"code-too-long":       "[v=1]\nR_" + strings.Repeat("A", 41) + "\n",
+		"code-before-header":  "R_BOOT\n[v=1]\nR_PARSE\n",
+		"no-section":          "# nothing here\n",
+		"empty-section":       "[v=1]\nR_BOOT\n[v=2]\n",
+		"repeated-section":    "[v=1]\nR_BOOT\n[v=1]\nR_PARSE\n",
+		"repeated-code":       "[v=1]\nR_BOOT\nR_BOOT\n",
+		"header-leading-zero": "[v=01]\nR_BOOT\n",
+		"header-negative":     "[v=-1]\nR_BOOT\n",
+		"header-spaces":       "[v = 1]\nR_BOOT\n",
+		"header-2-pow-53":     "[v=9007199254740992]\nR_BOOT\n",
+		"header-17-digits":    "[v=10000000000000000]\nR_BOOT\n",
+	}
+	for name, data := range bad {
+		if got, err := parseReasons([]byte(data)); err == nil {
+			t.Errorf("%s: accepted as %v", name, got)
+		}
+	}
+	among := func(line string) []byte {
+		return []byte("[v=1]\nR_BOOT\n" + line + "\nR_ANCHOR\n[v=2]\nR_BOOT\n")
+	}
+	for _, line := range []string{"# a comment", "#", "R_PARSE", "[v=3]"} {
+		if _, err := parseReasons(among(line)); err != nil {
+			t.Errorf("valid line %q among valid lines: %v", line, err)
+		}
+	}
+	badLines := []string{
+		"", " R_PARSE", "R_PARSE ", "R_PARSE\r", "r_parse", "R_" + strings.Repeat("A", 41), "R_BOOT",
+		" # note", "\t# note", "# note\r", "# a\tb", "# a\x00b", "# a\x0cb", "# a\x7fb", "# caf\xc3\xa9",
+		"[v=03]", "[v=-3]", "[v=+3]", "[v = 3]", "[v=3]x", "[v=3] ", "[v=3]\r", "[v=1]",
+		"[v=9007199254740992]", "[v=10000000000000000]",
+	}
+	for _, line := range badLines {
+		if got, err := parseReasons(among(line)); err == nil {
+			t.Errorf("bad line %q among valid lines: accepted as %v", line, got)
+		}
+	}
+	if _, err := parseReasons([]byte("[v=9007199254740991]\nR_BOOT\n")); err != nil {
+		t.Errorf("largest version below 2^53: %v", err)
 	}
 }
 
@@ -549,23 +610,71 @@ func loadKeyring(t *testing.T, path string) map[string]ringKey {
 	return keys
 }
 
-// reasonsV1 returns the codes in spec/reasons.txt section [v=1].
+// reasonsV1 returns the codes in spec/reasons.txt section [v=1]. The file must
+// be exactly SPEC §3.5; a file that is not fails the test.
 func reasonsV1(t *testing.T) map[string]bool {
 	t.Helper()
-	codes := map[string]bool{}
-	section := ""
-	sc := bufio.NewScanner(bytes.NewReader(mustRead(t, "../../spec/reasons.txt")))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		switch {
-		case line == "" || strings.HasPrefix(line, "#"):
-		case strings.HasPrefix(line, "["):
-			section = line
-		case section == "[v=1]":
-			codes[line] = true
+	sections, err := parseReasons(mustRead(t, "../../spec/reasons.txt"))
+	if err != nil {
+		t.Fatalf("spec/reasons.txt: %v", err)
+	}
+	return sections["1"]
+}
+
+var (
+	reasonsHeader = regexp.MustCompile(`^\[v=(0|[1-9][0-9]{0,15})\]$`)
+	reasonsCode   = regexp.MustCompile(`^R_[A-Z0-9_]{1,40}$`)
+)
+
+// parseReasons reads a reasons file strictly, per SPEC §3.5: ASCII, ending in
+// "\n", every line a "#" comment, a "[v=N]" header with N below 2^53, or a
+// code. It refuses anything else, including a blank line, a space around a
+// code, a code before the first header, a repeated header, a code repeated in
+// its section, a section with no codes and a file with no section. It trims
+// and skips nothing. Sections are keyed by N as written.
+func parseReasons(data []byte) (map[string]map[string]bool, error) {
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		return nil, fmt.Errorf("does not end with a newline")
+	}
+	sections := map[string]map[string]bool{}
+	var current map[string]bool
+	for i, line := range strings.Split(string(data[:len(data)-1]), "\n") {
+		for _, c := range []byte(line) {
+			if c < 0x20 || c > 0x7e {
+				return nil, fmt.Errorf("line %d: not printable ASCII", i+1)
+			}
+		}
+		switch m := reasonsHeader.FindStringSubmatch(line); {
+		case strings.HasPrefix(line, "#"):
+		case m != nil:
+			n, err := strconv.ParseInt(m[1], 10, 64)
+			if err != nil || n >= 1<<53 {
+				return nil, fmt.Errorf("line %d: version is not below 2^53", i+1)
+			}
+			if sections[m[1]] != nil {
+				return nil, fmt.Errorf("line %d: section repeated", i+1)
+			}
+			current = map[string]bool{}
+			sections[m[1]] = current
+		case !reasonsCode.MatchString(line):
+			return nil, fmt.Errorf("line %d: not a comment, a [v=N] header, or a code", i+1)
+		case current == nil:
+			return nil, fmt.Errorf("line %d: a code before the first header", i+1)
+		case current[line]:
+			return nil, fmt.Errorf("line %d: code repeated within its section", i+1)
+		default:
+			current[line] = true
 		}
 	}
-	return codes
+	if len(sections) == 0 {
+		return nil, fmt.Errorf("no [v=N] section")
+	}
+	for v, codes := range sections {
+		if len(codes) == 0 {
+			return nil, fmt.Errorf("section %s has no codes", v)
+		}
+	}
+	return sections, nil
 }
 
 // readLog returns every line of the vector's .jsonl files in name order,

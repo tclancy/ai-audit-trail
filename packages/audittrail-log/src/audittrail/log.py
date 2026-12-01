@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, NoReturn, final
 
 from audittrail.keyring import Keyring, KeyringError
+from audittrail.reasons import Reasons
 from audittrail.record import (
     MAX_LINE_BYTES,
     ZERO_HASH,
@@ -135,6 +136,7 @@ class Log:
         log_id: str,
         signer: Signer,
         *,
+        reasons: Reasons,
         actor: str,
         template_hash: str,
         model_id: str,
@@ -147,15 +149,20 @@ class Log:
 
         Genesis happens only when no log file exists for `log_id`. An existing file whose last
         line is not a complete, valid record is refused, and so is a directory holding any file
-        for `log_id` other than the first (file rotation is M2). Does not verify the chain
+        for `log_id` other than the first (file rotation is M2). `reasons` is asked before every
+        record is signed, the boot record included, so a reasons file without `R_BOOT` at
+        `REASON_V` opens no log (issue #29). Does not verify the chain
         behind the head and does not read the anchor sink; those checks are the verifier's.
         """
+        if type(reasons) is not Reasons:
+            raise TypeError("reasons: not a Reasons")
         _check_identity(log_id, actor, template_hash, model_id, policy_hash)
         _check_cadence(heartbeat_s, anchor_every, anchor_max_s)
         self._dir = Path(directory)
         self._path = self._dir / f"{log_id}.{0:016d}.jsonl"
         self._log_id = log_id
         self._signer = signer
+        self._reasons = reasons
         self._actor = actor
         self._template_hash = template_hash
         self._model_id = model_id
@@ -181,7 +188,8 @@ class Log:
         """Append one decision record and return its receipt. The only write path for decisions.
 
         Raises `LogUnavailable` on any failure, including a head on disk that is not the one
-        this writer last wrote. Does not retry and does not return anything partial.
+        this writer last wrote and a `reason` the reasons file does not list at `REASON_V`
+        (issue #29). Does not retry and does not return anything partial.
         """
         if type(fields) is not DecisionFields:
             raise SchemaError("fields: not a DecisionFields")
@@ -282,9 +290,9 @@ class Log:
         """Build the full field set, sign its body, and return the canonical line (SPEC §3.2).
 
         Raises `SigningError` when the signer misbehaves, `RecordError` when the fields do not
-        pass their rules, and `OSError` when `os.urandom` fails; every caller must turn all three
-        into `LogUnavailable` (I2), via `_WRITE_FAILURES`. Does not write, and does not read the
-        head.
+        pass their rules or the reason is not in the reasons file, and `OSError` when
+        `os.urandom` fails; every caller must turn all three into `LogUnavailable` (I2), via
+        `_WRITE_FAILURES`. Does not write, and does not read the head.
         """
         ts = _ts_now()
         if self._head is not None and ts < self._head.ts:
@@ -306,6 +314,8 @@ class Log:
             "prev": prev,
             **specific,
         }
+        if not self._reasons.contains(fields["reason"], REASON_V):
+            raise SchemaError("reason: not in the reasons file at reason_v")
         signature = _signature_of(self._signer, canonical_bytes(fields))
         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
         return Record(**fields).line()

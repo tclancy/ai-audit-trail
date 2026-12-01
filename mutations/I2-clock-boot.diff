@@ -1,9 +1,9 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 03b31a3..eeb7061 100644
+index 545c44d..769f531 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -287,7 +287,7 @@ class Log:
-         head.
+@@ -295,7 +295,7 @@ class Log:
+         `_WRITE_FAILURES`. Does not write, and does not read the head.
          """
          ts = _ts_now()
 -        if self._head is not None and ts < self._head.ts:

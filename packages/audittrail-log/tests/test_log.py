@@ -24,11 +24,13 @@ from pathlib import Path
 
 import pytest
 from audittrail.log import BOOT_CONFIG_TEMPLATE, DecisionFields, Log, LogUnavailable, Receipt
+from audittrail.reasons import Reasons
 from audittrail.record import STRING_RULES, ZERO_HASH, Record, SchemaError, canonical_bytes
 from audittrail.signing import DOMAIN_RECORD, SigningError, SoftwareSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 SPEC = Path(__file__).resolve().parents[3] / "spec"
+REASONS = SPEC / "reasons.txt"
 GATE = "spiffe://test.local/gate"
 TEMPLATE = "sha256:" + hashlib.sha256(b"test-template-v1").hexdigest()
 POLICY = "sha256:" + hashlib.sha256(b"test-policy-v1").hexdigest()
@@ -80,6 +82,7 @@ def open_log(log_dir: Path, signer: SoftwareSigner) -> Log:
         log_dir,
         "test",
         signer,
+        reasons=Reasons.load(REASONS),
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -349,6 +352,136 @@ def test_record_refuses_a_rejection_that_carries_another_types_reason(
     assert log.record(reject).entry.seq == 1
 
 
+def reject() -> DecisionFields:
+    """The decision the vectors' `decision-reject` record carries."""
+    return dataclasses.replace(
+        approve(), oracle="mismatch", decision="reject", reason="R_ORACLE_MISMATCH"
+    )
+
+
+def test_record_refuses_a_reason_the_reasons_file_does_not_list(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Issue #29: an unlisted code is not signed or written; the next write works."""
+    log = open_log(tmp_path, signer)
+    f = tmp_path / "test.0000000000000000.jsonl"
+    before = f.read_bytes()
+    with pytest.raises(LogUnavailable):
+        log.record(dataclasses.replace(reject(), reason="R_NOT_A_REASON"))
+    assert f.read_bytes() == before
+    assert log.record(reject()).entry.seq == 1
+
+
+@pytest.mark.parametrize(
+    "file",
+    [b"[v=1]\nR_ORACLE_MATCH\nR_ORACLE_MISMATCH\n", b"[v=2]\nR_BOOT\nR_ORACLE_MATCH\n"],
+    ids=["no-R_BOOT", "no-section-1"],
+)
+def test_no_log_opens_under_a_reasons_file_that_does_not_list_its_boot_reason(
+    tmp_path: Path, signer: SoftwareSigner, file: bytes
+) -> None:
+    """The boot record is asked like any other; no file is created. With `R_BOOT` listed, it is."""
+    with pytest.raises(LogUnavailable):
+        Log(
+            tmp_path,
+            "test",
+            signer,
+            reasons=Reasons.from_bytes(file),
+            actor=GATE,
+            template_hash=TEMPLATE,
+            model_id="test-model-1",
+            policy_hash=POLICY,
+        )
+    assert not list(tmp_path.glob("*.jsonl"))
+    log = Log(
+        tmp_path,
+        "test",
+        signer,
+        reasons=Reasons.from_bytes(b"[v=1]\nR_BOOT\nR_ORACLE_MISMATCH\n"),
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+    )
+    assert log.record(reject()).entry.reason == "R_ORACLE_MISMATCH"
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+
+
+class CountingSigner:
+    """gate-test-1 that counts how many times it was asked to sign."""
+
+    def __init__(self) -> None:
+        """Wrap a dev signer; start at zero."""
+        self._inner = SoftwareSigner("gate-test-1", seed("gate-test-1"))
+        self.kid = self._inner.kid
+        self.calls = 0
+
+    def sign(self, domain: bytes, data: bytes) -> bytes:
+        """Count the call, then sign."""
+        self.calls += 1
+        return self._inner.sign(domain, data)
+
+
+def log_with(tmp_path: Path, signer: object, file: bytes) -> Log:
+    """A Log on `tmp_path` under a reasons file with exactly these bytes."""
+    return Log(
+        tmp_path,
+        "test",
+        signer,  # type: ignore[arg-type]
+        reasons=Reasons.from_bytes(file),
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+    )
+
+
+def test_a_record_with_an_unlisted_reason_is_never_given_to_the_signer(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Issue #29: refused before signing at genesis, at a decision, and at a boot on a log.
+
+    The signer is asked once per record written and never for a refused one, so no signature
+    over an unlisted reason exists anywhere.
+    """
+    counting = CountingSigner()
+    with pytest.raises(LogUnavailable):
+        log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 0
+    log = log_with(tmp_path, counting, b"[v=1]\nR_BOOT\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 1
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    assert counting.calls == 1
+    log.record(reject())
+    assert counting.calls == 2
+    f = tmp_path / "test.0000000000000000.jsonl"
+    before = f.read_bytes()
+    with pytest.raises(LogUnavailable):
+        log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
+    assert counting.calls == 2
+    assert f.read_bytes() == before
+    log_with(tmp_path, counting, b"[v=1]\nR_BOOT\n")
+    assert counting.calls == 3 and len(lines_of(tmp_path)) == 3
+
+
+def test_log_init_refuses_reasons_of_the_wrong_type(tmp_path: Path, signer: SoftwareSigner) -> None:
+    """A path where a `Reasons` belongs is a `TypeError` before any file exists."""
+    with pytest.raises(TypeError, match="reasons"):
+        Log(
+            tmp_path,
+            "test",
+            signer,
+            reasons=REASONS,  # type: ignore[arg-type]
+            actor=GATE,
+            template_hash=TEMPLATE,
+            model_id="test-model-1",
+            policy_hash=POLICY,
+        )
+    assert not list(tmp_path.glob("*.jsonl"))
+
+
 def test_init_refuses_an_unwritable_directory(tmp_path: Path, signer: SoftwareSigner) -> None:
     """Genesis must create a file; a directory that refuses is LogUnavailable, nothing created."""
     if os.geteuid() == 0:
@@ -388,6 +521,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             tmp_path,
             "test",
             signer,
+            reasons=Reasons.load(REASONS),
             actor="not a spiffe id",
             template_hash=TEMPLATE,
             model_id="m",
@@ -398,6 +532,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             tmp_path,
             "Test Log",
             signer,
+            reasons=Reasons.load(REASONS),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="m",
@@ -477,6 +612,7 @@ def test_a_failing_signer_is_log_unavailable_at_genesis_and_at_record(
             tmp_path,
             "test",
             FailingSigner(),
+            reasons=Reasons.load(REASONS),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -756,6 +892,7 @@ def test_a_misbehaving_signer_is_log_unavailable_at_genesis(
             tmp_path,
             "test",
             make_signer(),
+            reasons=Reasons.load(REASONS),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from audittrail.keyring import Keyring
 from audittrail.log import DecisionFields, Log, LogUnavailable
+from audittrail.reasons import Reasons
 from audittrail.record import ZERO_HASH, ParseError, canonical_bytes, parse_object
 from audittrail.signing import SoftwareSigner
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -175,23 +176,28 @@ def write_dev_keyring(path: Path, kid: str, seed: bytes, log_id: str) -> None:
     Path(path).write_bytes(line + b"\n")
 
 
-def open_gate(directory: Path, keyring_path: Path, log_id: str, oracle_path: Path) -> Gate:
+def open_gate(
+    directory: Path, keyring_path: Path, log_id: str, oracle_path: Path, reasons_path: Path
+) -> Gate:
     """Draw a dev seed, open the log (writing its boot record), write the keyring, return the gate.
 
     Refuses outside `AUDITTRAIL_DEV=1` because `SoftwareSigner` does. Refuses a directory that
     already holds a log for `log_id`: a per-boot key can only sign a log it started, and a
     second boot would leave lines no keyring verifies. Keeps no copy of the seed and writes
     no keyring for a log that did not boot. Does not read `oracle_path`: the oracle is
-    consulted per request, so a gate can boot while its oracle is down.
+    consulted per request, so a gate can boot while its oracle is down. Reads `reasons_path`
+    once, before anything is written: a gate with no readable reasons file does not boot.
     """
     if any(Path(directory).glob(f"{log_id}.*.jsonl")):
         raise LogUnavailable(f"a log for {log_id} exists; a dev gate boots from genesis only")
+    reasons = Reasons.load(reasons_path)
     seed = os.urandom(32)
     signer = SoftwareSigner(KID, seed)
     log = Log(
         directory,
         log_id,
         signer,
+        reasons=reasons,
         actor=ACTOR,
         template_hash=TEMPLATE_HASH,
         model_id=MODEL_ID,
@@ -261,9 +267,9 @@ def serve(gate: Gate, port: int) -> _Server:
 
 
 def main() -> int:
-    """Run the gate from GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID, GATE_ORACLE and GATE_PORT.
+    """Run the gate and serve until killed.
 
-    Serves until killed.
+    Reads GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and GATE_PORT.
 
     A missing variable is a `KeyError` and no gate. Does not daemonize or write a pid file.
     """
@@ -273,6 +279,7 @@ def main() -> int:
         Path(env["GATE_KEYRING"]),
         env["GATE_LOG_ID"],
         Path(env["GATE_ORACLE"]),
+        Path(env["GATE_REASONS"]),
     )
     httpd = serve(gate, int(env["GATE_PORT"]))
     print(

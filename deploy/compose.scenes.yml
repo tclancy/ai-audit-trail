@@ -18,6 +18,7 @@ services:
       GATE_HOST: gate-stub
       GATE_PORT: "8080"
       CONSUMER_KEYRING: /keyring/keyring.json
+      CONSUMER_REASONS: /app/spec/reasons.txt
       CONSUMER_APP: skeleton-app
       CONSUMER_LOG_ID: skeleton
     volumes:

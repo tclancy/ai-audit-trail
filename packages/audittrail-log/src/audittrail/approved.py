@@ -2,8 +2,9 @@
 """`Approved`: the only form an approval takes on the consumer side (SPEC §6 rules 1–7, I1).
 
 `Approved.from_wire` takes receipt bytes and refuses them unless every rule holds, in order:
-canonical and approve (1), signed by a current gate key (2), this log (3), this app (4), bound
-to the Candidate in hand (5), fresh (6), and never acted on before (7). Any failure is
+canonical, schema valid with a reason the reasons file lists, and approve (1), signed by a
+current gate key (2), this log (3), this app (4), bound to the Candidate in hand (5), fresh
+(6), and never acted on before (7). Any failure is
 `GateError` and nothing is recorded as seen. Not here: rule 8, the consumer's own action log,
 which is the consumer's; and retired-key grace (`grace_s`, I14, M2), until which a retired
 key is refused outright.
@@ -18,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NoReturn, Protocol, final, runtime_checkable
 
 from audittrail.keyring import Keyring, KeyringError
+from audittrail.reasons import Reasons
 from audittrail.record import Record, RecordError, SchemaError, validate_string_field
 
 _AGE_LIMIT = 2**53
@@ -115,6 +117,7 @@ class Approved:
         line: bytes,
         keyring: Keyring,
         *,
+        reasons: Reasons,
         candidate: Candidate,
         app: str,
         log_id: str,
@@ -126,12 +129,12 @@ class Approved:
 
         `app` and `log_id` are validated against their §3.1 rules, `max_age_s` must be a
         positive int below 2^53 and `skew_s` a non-negative one (`SchemaError` otherwise); a
-        `keyring`, `candidate`, or `seen` of the wrong shape is a `TypeError`. These are caller
-        bugs, not refusals. `seen` is asked last, so a receipt refused on any other rule leaves
-        its `request_id` unseen. Does not write the consumer's action log (rule 8).
+        `keyring`, `reasons`, `candidate`, or `seen` of the wrong shape is a `TypeError`. These
+        are caller bugs, not refusals. `seen` is asked last, so a receipt refused on any other
+        rule leaves its `request_id` unseen. Does not write the consumer's action log (rule 8).
         """
-        _check_parameters(keyring, candidate, app, log_id, max_age_s, seen, skew_s)
-        record = _rule_1_canonical_approve(line)
+        _check_parameters(keyring, reasons, candidate, app, log_id, max_age_s, seen, skew_s)
+        record = _rule_1_canonical_approve(line, reasons)
         _rule_2_signed_by_current_gate_key(record, keyring)
         _rule_3_this_log(record, keyring, log_id)
         _rule_4_this_app(record, app)
@@ -146,6 +149,7 @@ class Approved:
 
 def _check_parameters(
     keyring: object,
+    reasons: object,
     candidate: object,
     app: object,
     log_id: object,
@@ -156,6 +160,8 @@ def _check_parameters(
     """Type-check the binding parameters before any rule runs. Does not look at the line."""
     if type(keyring) is not Keyring:
         raise TypeError("keyring: not a Keyring")
+    if type(reasons) is not Reasons:
+        raise TypeError("reasons: not a Reasons")
     if not isinstance(candidate, Candidate):
         raise TypeError("candidate: has no canonical_bytes()")
     if not isinstance(seen, SeenStore):
@@ -168,12 +174,19 @@ def _check_parameters(
         raise SchemaError("skew_s: not a non-negative integer below 2^53")
 
 
-def _rule_1_canonical_approve(line: bytes) -> Record:
-    """Parse the line strictly and require a `decision` record that approves. Checks no key."""
+def _rule_1_canonical_approve(line: bytes, reasons: Reasons) -> Record:
+    """Parse the line strictly; require a listed reason and a `decision` that approves.
+
+    The reason must be in section `reason_v` of the consumer's reasons file (SPEC §3.1,
+    issue #29), so a record naming a version this consumer does not know is refused. Checks
+    no key.
+    """
     try:
         record = Record.from_line(line)
     except RecordError as e:
         raise GateError(f"rule 1: {e}") from e
+    if not reasons.contains(record.reason, record.reason_v):
+        raise GateError("rule 1: reason is not in the reasons file at reason_v")
     if record.type != "decision":
         raise GateError("rule 1: not a decision record")
     if record.decision != "approve":
