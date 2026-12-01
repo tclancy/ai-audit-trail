@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/reasons.py b/packages/audittrail-log/src/audittrail/reasons.py
+index 3b29036..ceef4c1 100644
+--- a/packages/audittrail-log/src/audittrail/reasons.py
++++ b/packages/audittrail-log/src/audittrail/reasons.py
+@@ -100,7 +100,7 @@ class Reasons:
+             raise TypeError("reason: not a str")
+         if type(reason_v) is not int:
+             raise TypeError("reason_v: not an int")
+-        return reason in self._sections.get(reason_v, frozenset())
++        return any(reason in codes for codes in self._sections.values())
+ 
+ 
+ def _sections_of(lines: list[str]) -> dict[int, frozenset[str]]:

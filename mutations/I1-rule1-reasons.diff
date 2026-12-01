@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/approved.py b/packages/audittrail-log/src/audittrail/approved.py
+index 281c1c4..26c5de2 100644
+--- a/packages/audittrail-log/src/audittrail/approved.py
++++ b/packages/audittrail-log/src/audittrail/approved.py
+@@ -185,8 +185,6 @@ def _rule_1_canonical_approve(line: bytes, reasons: Reasons) -> Record:
+         record = Record.from_line(line)
+     except RecordError as e:
+         raise GateError(f"rule 1: {e}") from e
+-    if not reasons.contains(record.reason, record.reason_v):
+-        raise GateError("rule 1: reason is not in the reasons file at reason_v")
+     if record.type != "decision":
+         raise GateError("rule 1: not a decision record")
+     if record.decision != "approve":

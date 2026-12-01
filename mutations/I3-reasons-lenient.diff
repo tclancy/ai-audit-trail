@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/reasons.py b/packages/audittrail-log/src/audittrail/reasons.py
+index 3b29036..1768275 100644
+--- a/packages/audittrail-log/src/audittrail/reasons.py
++++ b/packages/audittrail-log/src/audittrail/reasons.py
+@@ -117,7 +117,7 @@ def _sections_of(lines: list[str]) -> dict[int, frozenset[str]]:
+         if header is not None:
+             current = _new_section(sections, int(header.group(1)), number)
+         elif not _is_code(line):
+-            raise ReasonsError(f"line {number}: not a comment, a [v=N] header, or a code")
++            continue
+         elif current is None:
+             raise ReasonsError(f"line {number}: a code before the first [v=N] header")
+         elif line in current:
