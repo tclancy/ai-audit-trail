@@ -357,8 +357,12 @@ OTHER_BOOT = "01JAB000000000000000000001"
 
 def test_check_6_accepts_every_positive_vector_and_a_restart() -> None:
     """Rising clocks pass; so does a `boot` record with a new `boot` id and `mono` back at 0."""
-    for name in ("decision-approve", "heartbeat", "anchor", "rotation"):
-        records = records_of(f"positive/{name}")
+    positives = sorted(p.name for p in (VECTORS / "positive").iterdir())
+    assert len(positives) >= 7
+    for name in positives:
+        logs = sorted((VECTORS / "positive" / name).glob("*.jsonl"))
+        raw = b"".join(log.read_bytes() for log in logs).removesuffix(b"\n").split(b"\n")
+        records = [parse_canonical(line) for line in raw]
         for previous, record in itertools.pairwise(records):
             assert _clock_problem(previous, record) is None, name
     genesis, decision = records_of("positive/decision-approve")
@@ -411,6 +415,40 @@ def test_check_6_reports_the_first_bad_line_and_its_file(tmp_path: Path) -> None
     failure = _check_6_clocks(lines, records)
     assert failure is not None
     assert (failure.check, failure.file, failure.line) == (6, "a.jsonl", 3)
+
+
+@pytest.mark.parametrize("fault", [{"mono": -1}, {"ts": "2026-10-09T23:59:59.999Z"}])
+def test_check_6_compares_every_record_with_the_one_before_from_the_second_on(
+    fault: dict[str, Any],
+) -> None:
+    """A fault on the second record is found, and so is one on the last; none is skipped."""
+    records = records_of("positive/rotation")
+    lines = [Line("a.jsonl", n, b"") for n in range(1, len(records) + 1)]
+    for index in (1, len(records) - 1):
+        broken = [*records]
+        broken[index] = {**records[index], **fault}
+        failure = _check_6_clocks(lines, broken)
+        assert failure is not None and failure.line == index + 1, index
+
+
+def test_check_6_crosses_a_file_boundary_and_names_the_second_file() -> None:
+    """The first record of a later file is held against the last record of the file before."""
+    logs = sorted((VECTORS / "positive" / "rotation-two-files").glob("*.jsonl"))
+    assert len(logs) == 2
+    lines: list[Line] = []
+    for log in logs:
+        raw = log.read_bytes().removesuffix(b"\n").split(b"\n")
+        lines += [Line(log.name, n, data) for n, data in enumerate(raw, start=1)]
+    records = [parse_canonical(line.data) for line in lines]
+    assert _check_6_clocks(lines, records) is None
+    first_of_second = next(i for i, line in enumerate(lines) if line.file == logs[1].name)
+    assert first_of_second > 0 and lines[first_of_second].number == 1
+    for fault in ({"mono": 0}, {"ts": "2026-10-10T00:00:00.000Z"}, {"boot": OTHER_BOOT}):
+        broken = [*records]
+        broken[first_of_second] = {**records[first_of_second], **fault}
+        failure = _check_6_clocks(lines, broken)
+        assert failure is not None, fault
+        assert (failure.file, failure.line) == (logs[1].name, 1), fault
 
 
 # --- keyring rules, one variant per rule ------------------------------------------

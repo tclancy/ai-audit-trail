@@ -1,4 +1,4 @@
-"""The verifier CLI on the committed vectors: checks 1–5, exit codes 0/2/3/4 (I3, I4 chain part).
+"""The verifier CLI on the committed vectors: checks 1–6, exit codes 0/2/3/4 (I3, I4 chain part).
 
 Every input here is a file under `spec/`, or a copy of one with lines removed or bytes changed
 in a temporary directory. Nothing is produced by `audittrail`, which is never imported.
@@ -54,10 +54,10 @@ NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
 
 
 @pytest.mark.parametrize("name", POSITIVE)
-def test_every_positive_vector_passes_checks_1_to_5_with_its_hashes_and_exits_4(
+def test_every_positive_vector_passes_checks_1_to_6_with_its_hashes_and_exits_4(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Checks 1–5 pass, the report names them, and the hashes equal vector.hash line for line.
+    """Checks 1–6 pass, the report names them, and the hashes equal vector.hash line for line.
 
     Exit is 4, not 0, because checks 7–10 have not run (SPEC §5: 0 means all checks ran).
     It becomes 0 when M2 implements them and `not_implemented` is empty.
@@ -79,7 +79,7 @@ def test_every_negative_vector_fails_at_its_expected_check(
 ) -> None:
     """Exit 2 and `first_failing_check` equal to vector.expect, for every check this CLI runs.
 
-    The one vector whose expected check is 9 (unknown reason) passes checks 1–5 and exits 4,
+    The one vector whose expected check is 9 (unknown reason) passes checks 1–6 and exits 4,
     because check 9 is skipped. The 4 is temporary: it becomes 2 at check 9 when M2 lands.
     """
     want = expected_check(f"negative/{name}")
