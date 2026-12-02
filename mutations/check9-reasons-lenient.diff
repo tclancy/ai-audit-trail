@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/reasons.py b/packages/audittrail-verify/src/audittrail_verify/reasons.py
+index 1190255..902a308 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/reasons.py
++++ b/packages/audittrail-verify/src/audittrail_verify/reasons.py
+@@ -56,7 +56,7 @@ def parse_reasons(data: bytes) -> Reasons:
+         if header is not None:
+             current = _open_section(sections, int(header.group(1)), number)
+         elif STRING_RULES["reason"].fullmatch(line) is None:
+-            raise BadReasons(f"line {number}: not a comment, a [v=N] header, or a code")
++            continue
+         elif current is None:
+             raise BadReasons(f"line {number}: a code before the first [v=N] header")
+         elif line in current:
