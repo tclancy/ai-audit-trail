@@ -1122,3 +1122,122 @@ def test_a_failing_close_is_log_unavailable_at_record(
         m.setattr(os, "close", closing_then_eio(os.close))
         with pytest.raises(LogUnavailable):
             log.record(approve())
+
+
+# --- guards the suite did not reach before the test audit ---------------------------
+
+
+CADENCE_NAMES = ["heartbeat_s", "anchor_every", "anchor_max_s"]
+
+
+def open_log_with(log_dir: Path, signer: SoftwareSigner, **cadence: object) -> Log:
+    """`open_log` with cadence values replaced. Does not check them; `Log` does."""
+    return Log(
+        log_dir,
+        "test",
+        signer,
+        reasons=Reasons.load(REASONS),
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+        **cadence,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize("name", CADENCE_NAMES)
+@pytest.mark.parametrize("bad", [0, -1, 2**53, True, 60.0, "60", None])
+def test_a_cadence_value_that_is_not_a_positive_integer_opens_no_log(
+    tmp_path: Path, signer: SoftwareSigner, name: str, bad: object
+) -> None:
+    """Zero, a negative, 2^53, a bool, a float, a string and None: refused, nothing written.
+
+    Each of these would otherwise be formatted into the boot configuration and hashed, and
+    the log would open under a cadence that means nothing.
+    """
+    with pytest.raises(SchemaError, match=f"{name}: not a positive integer below 2\\^53"):
+        open_log_with(tmp_path, signer, **{name: bad})
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("name", CADENCE_NAMES)
+@pytest.mark.parametrize("good", [1, 2**53 - 1])
+def test_the_smallest_and_largest_cadence_values_open_a_log(
+    tmp_path: Path, signer: SoftwareSigner, name: str, good: int
+) -> None:
+    """1 and 2^53 - 1 are the ends of the range and both are inside it."""
+    open_log_with(tmp_path, signer, **{name: good})
+    assert len(lines_of(tmp_path)) == 1
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class LookalikeFields:
+    """Every `DecisionFields` field with the same values, plus one field of the writer's own.
+
+    Not a `DecisionFields`. If `record()` took it, `seq` would replace the value the log
+    computes, because the caller's fields are laid over the writer's.
+    """
+
+    actor: str
+    app: str
+    template_hash: str
+    model_id: str
+    policy_hash: str
+    input_ref: str
+    cart_hash: str
+    oracle: str
+    oracle_ref: str
+    decision: str
+    reason: str
+    canary: str
+    seq: int
+
+
+def test_record_takes_a_decision_fields_and_nothing_shaped_like_one(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A dict of the right fields and a dataclass with one field more are both refused.
+
+    Nothing is written for either, and the log goes on to take a real `DecisionFields`.
+    """
+    log = open_log(tmp_path, signer)
+    fields = dataclasses.asdict(approve())
+    for not_fields in (fields, LookalikeFields(**fields, seq=7)):
+        with pytest.raises(SchemaError, match="fields: not a DecisionFields"):
+            log.record(not_fields)  # type: ignore[arg-type]
+    assert len(lines_of(tmp_path)) == 1
+    assert log.record(approve()).entry.seq == 1
+
+
+def writing_all_but_the_last_byte(
+    real_write: typing.Callable[[int, bytes], int],
+) -> typing.Callable[[int, bytes], int]:
+    """An `os.write` that leaves the final byte unwritten and reports the shorter count."""
+
+    def write(fd: int, data: bytes) -> int:
+        """Write `data` without its last byte, as a full disk or a signal can."""
+        return real_write(fd, data[:-1])
+
+    return write
+
+
+def test_a_short_write_is_log_unavailable_at_genesis_and_at_record(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that lands fewer bytes than the line is a failure, never a returned receipt.
+
+    At genesis the log does not open. At `record()` no receipt comes back, and the writer
+    refuses every later record because the file now ends in a torn line.
+    """
+    genesis_dir, record_dir = tmp_path / "genesis", tmp_path / "record"
+    genesis_dir.mkdir()
+    record_dir.mkdir()
+    log = open_log(record_dir, signer)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", writing_all_but_the_last_byte(os.write))
+        with pytest.raises(LogUnavailable, match="short write"):
+            open_log(genesis_dir, signer)
+        with pytest.raises(LogUnavailable, match="short write"):
+            log.record(approve())
+    with pytest.raises(LogUnavailable, match="last line is not newline-terminated"):
+        log.record(approve())

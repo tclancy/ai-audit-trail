@@ -143,21 +143,33 @@ def test_free_text_is_rejected_in_every_string_field(vectors_dir: Path, field: s
 def test_bad_integers_are_rejected(vectors_dir: Path, field: str, value: object) -> None:
     """Bools, negatives, 2^53 and floats are not integers in [0, 2^53)."""
     change: dict[str, Any] = {field: value}
-    with pytest.raises(SchemaError):
+    with pytest.raises(SchemaError, match=f"{field}: not an integer in"):
         dataclasses.replace(approve_decision(vectors_dir), **change)
 
 
 def test_genesis_requires_seq_zero_boot_and_zero_prev(vectors_dir: Path) -> None:
     """`prev` is the zero-hash exactly at `seq == 0` (check 4); `seq == 0` is a `boot` (check 2)."""
     boot = genesis_boot(vectors_dir)
-    with pytest.raises(ChainError):
+    with pytest.raises(ChainError, match="zero-hash prev exactly at seq 0"):
         dataclasses.replace(boot, prev="sha256:" + "a" * 64)
-    with pytest.raises(ChainError):
+    with pytest.raises(ChainError, match="zero-hash prev exactly at seq 0"):
         dataclasses.replace(boot, seq=1)
-    with pytest.raises(SchemaError):
-        dataclasses.replace(boot, type="decision")
-    with pytest.raises(SchemaError):
+    with pytest.raises(SchemaError, match="seq 0 must be a boot"):
         dataclasses.replace(boot, cart_hash="sha256:" + "a" * 64)
+
+
+def test_a_decision_at_seq_zero_is_refused_for_its_type_alone(vectors_dir: Path) -> None:
+    """A decision that is sound in every other way is not a genesis record (check 2).
+
+    Its `cart_hash` and `prev` are both the zero-hash, as genesis requires, so the only thing
+    wrong with it is that seq 0 is not a boot. The same record at seq 1 with a real `prev`
+    is accepted, which shows nothing else about it is refused.
+    """
+    decision = approve_decision(vectors_dir)
+    zeroed = dataclasses.replace(decision, cart_hash=ZERO_HASH)
+    assert zeroed.seq == 1
+    with pytest.raises(SchemaError, match="seq 0 must be a boot"):
+        dataclasses.replace(zeroed, seq=0, prev=ZERO_HASH)
 
 
 # --- parser edge cases not covered by a vector ---------------------------
@@ -165,11 +177,19 @@ def test_genesis_requires_seq_zero_boot_and_zero_prev(vectors_dir: Path) -> None
 
 @pytest.mark.parametrize(
     "line",
-    [b"", b"[]", b'"x"', b"1", b"null", b"{", b'{"a":1}\n', b'{"a":true}', b'{"a":1.5e0}'],
+    [b"", b"[]", b'"x"', b"1", b"null", b"{", b'{"a":1}\n', b'{"a":1.5e0}'],
+    ids=["empty", "list", "string", "number", "null", "torn", "newline", "exponent"],
 )
-def test_parse_rejects_non_object_lines_and_trailing_newline(line: bytes) -> None:
-    """Non-objects, partial JSON, and a trailing newline are check-1 or schema failures."""
-    with pytest.raises(RecordError):
+def test_lines_that_are_not_one_canonical_object_are_check_1(line: bytes) -> None:
+    """Non-objects, partial JSON, a trailing newline and a float are refused by the parser."""
+    with pytest.raises(ParseError):
+        Record.from_line(line)
+
+
+@pytest.mark.parametrize("line", [b"{}", b'{"a":1}', b'{"a":true}'])
+def test_a_canonical_object_that_is_not_a_record_is_check_2(line: bytes) -> None:
+    """These parse and round-trip; what they lack is the field set, which is the schema's."""
+    with pytest.raises(SchemaError):
         Record.from_line(line)
 
 

@@ -292,6 +292,10 @@ def test_boot_reason_and_genesis_shape_rules() -> None:
         check_record({**genesis, "reason": "R_ANCHOR"})
     with pytest.raises(NotRecord, match="seq 0"):
         check_record({**decision, "seq": 0, "prev": ZERO_HASH})
+    zeroed = {**decision, "cart_hash": ZERO_HASH}
+    check_record(zeroed)
+    with pytest.raises(NotRecord, match="seq 0 must be a boot"):
+        check_record({**zeroed, "seq": 0, "prev": ZERO_HASH})
     with pytest.raises(NotRecord, match="seq 0"):
         check_record({**genesis, "cart_hash": decision["cart_hash"]})
     check_record({**decision, "seq": 7})
