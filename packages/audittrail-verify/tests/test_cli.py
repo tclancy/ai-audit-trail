@@ -171,41 +171,60 @@ def test_rotation_record_whose_keyring_does_not_agree_fails_check_5(
     assert report["failures"][0]["line"] == 3
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        [],
-        ["--keyring"],
-        ["--keyring", "spec/vectors/keyring.json"],
-        ["spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl"],
-        [
-            "--keyring",
-            "/nonexistent/keyring.json",
-            "spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl",
-        ],
-        ["--keyring", "spec/vectors/keyring.json", "/nonexistent.jsonl"],
-        ["--keyring", "spec/vectors/keyring.json", "spec/vectors/positive/genesis-boot"],
-        [
-            "--keyring",
-            "spec/reasons.txt",
-            "spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl",
-        ],
+GENESIS_LOG = "spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl"
+GOOD = ["--keyring", "spec/vectors/keyring.json", "--reasons", "spec/reasons.txt"]
+BAD_INVOCATIONS: dict[str, tuple[list[str], str]] = {
+    "nothing": ([], "usage"),
+    "keyring-without-a-value": (["--keyring"], "usage"),
+    "no-log-file": (GOOD, "usage"),
+    "no-keyring": (["--reasons", "spec/reasons.txt", GENESIS_LOG], "usage"),
+    "no-reasons": (["--keyring", "spec/vectors/keyring.json", GENESIS_LOG], "usage"),
+    "option-from-a-later-check": ([*GOOD, "--now", "2026-10-10T00:00:00Z", GENESIS_LOG], "usage"),
+    "keyring-missing": (
+        ["--keyring", "/nonexistent/keyring.json", "--reasons", "spec/reasons.txt", GENESIS_LOG],
+        "FileNotFoundError",
+    ),
+    "reasons-missing": (
+        ["--keyring", "spec/vectors/keyring.json", "--reasons", "/nonexistent.txt", GENESIS_LOG],
+        "FileNotFoundError",
+    ),
+    "log-missing": ([*GOOD, "/nonexistent.jsonl"], "FileNotFoundError"),
+    "log-is-a-directory": ([*GOOD, "spec/vectors/positive/genesis-boot"], "IsADirectoryError"),
+    "keyring-is-not-a-keyring": (
+        ["--keyring", "spec/reasons.txt", "--reasons", "spec/reasons.txt", GENESIS_LOG],
+        "BadKeyring",
+    ),
+    "reasons-is-not-a-reasons-file": (
         [
             "--keyring",
             "spec/vectors/keyring.json",
-            "--now",
-            "2026-10-10T00:00:00Z",
-            "spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl",
+            "--reasons",
+            "spec/vectors/keyring.json",
+            GENESIS_LOG,
         ],
-    ],
-)
-def test_bad_invocations_exit_3(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    """Missing arguments, missing files, a keyring that is not one, an option from M2: all 3."""
+        "BadReasons",
+    ),
+}
+
+
+@pytest.mark.parametrize(("argv", "error"), BAD_INVOCATIONS.values(), ids=BAD_INVOCATIONS.keys())
+def test_bad_invocations_exit_3(
+    argv: list[str], error: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each bad invocation is exit 3 for its own reason, named in the report's `error`.
+
+    Every case that is not about a missing option gives all the others, so it reaches the
+    code it is about: a missing keyring is a `FileNotFoundError`, not a usage error for a
+    missing `--reasons`. The same arguments with nothing wrong exit 4.
+    """
     root = VECTORS.parents[1]
-    argv = [str(root / a) if a.startswith("spec/") else a for a in argv]
-    assert main(argv) == 3
-    out = capsys.readouterr()
-    assert out.out == "" or json.loads(out.out)["exit"] == 3
+    resolve = [str(root / a) if a.startswith("spec/") else a for a in [*GOOD, GENESIS_LOG]]
+    assert main(resolve) == 4
+    capsys.readouterr()
+    assert main([str(root / a) if a.startswith("spec/") else a for a in argv]) == 3
+    report = json.loads(capsys.readouterr().out)
+    assert report["exit"] == 3
+    assert error in report["error"], report
 
 
 def test_an_empty_file_and_a_missing_trailing_newline_fail_check_1(
