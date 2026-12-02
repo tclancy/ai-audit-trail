@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""SPEC §5 checks 1–6 over an ordered file set, producing the report the CLI prints.
+"""SPEC §5 checks 1–6 and 9 over an ordered file set, producing the report the CLI prints.
 
 Checks run in order and each stops at its first failure, since a later check on a line that
 failed an earlier one means nothing and a report is about the first thing wrong;
 `first_failing_check` is therefore what a negative vector's `vector.expect` names. Not here:
-checks 7–10 (M2 and later), which the report lists under `not_implemented` so nobody
+checks 7, 8 and 10 (M2 and later), which the report lists under `not_implemented` so nobody
 mistakes them for passed, and which hold the exit at 4 until they run (SPEC §5).
 """
 
@@ -20,11 +20,12 @@ from cryptography.exceptions import InvalidSignature
 
 from audittrail_verify.canonical import NotCanonical, canonical_bytes, parse_canonical
 from audittrail_verify.keyring import Keyring
+from audittrail_verify.reasons import Reasons
 from audittrail_verify.schema import ZERO_HASH, NotRecord, check_record
 
 DOMAIN_RECORD = b"ai-audit-trail/v1/record\x00"
-CHECKS_RUN = (1, 2, 3, 4, 5, 6)
-NOT_IMPLEMENTED = (7, 8, 9, 10)
+CHECKS_RUN = (1, 2, 3, 4, 5, 6, 9)
+NOT_IMPLEMENTED = (7, 8, 10)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -46,13 +47,13 @@ class Failure:
     message: str
 
 
-def verify(files: list[Path], keyring: Keyring) -> dict[str, Any]:
-    """Run checks 1–6 over `files` in the order given and return the report as a dict.
+def verify(files: list[Path], keyring: Keyring, reasons: Reasons) -> dict[str, Any]:
+    """Run checks 1–6 and 9 over `files` in the order given and return the report as a dict.
 
     `exit` is 2 if a check failed, else 4 if the first record is not seq 0 (the prefix is
     unverified) or any check is listed in `not_implemented`, else 0. Never 0 while a check
     is skipped. Does not sort or deduplicate the files, does not read the sink, and does not
-    apply checks 7–10.
+    apply checks 7, 8 or 10.
     """
     lines, records, failure = _check_1_read_canonical(files)
     if failure is None:
@@ -66,6 +67,8 @@ def verify(files: list[Path], keyring: Keyring) -> dict[str, Any]:
         failure = _check_5_signatures(lines, records, keyring)
     if failure is None:
         failure = _check_6_clocks(lines, records)
+    if failure is None:
+        failure = _check_9_reasons(lines, records, reasons)
     first = None if failure is None else failure.check
     return {
         "checks_run": list(CHECKS_RUN),
@@ -231,6 +234,20 @@ def _clock_problem(previous: dict[str, Any], record: dict[str, Any]) -> str | No
         return "mono decreased within a boot"
     if record["ts"] < previous["ts"]:
         return "ts decreased"
+    return None
+
+
+def _check_9_reasons(
+    lines: list[Line], records: list[dict[str, Any]], reasons: Reasons
+) -> Failure | None:
+    """First record whose `reason` is not listed in section `reason_v` of the reasons file.
+
+    A `reason_v` the file has no section for is a failure like an unlisted code. Does not
+    check which reason goes with which record type or decision; that is check 2.
+    """
+    for line, record in zip(lines, records, strict=True):
+        if record["reason"] not in reasons.get(record["reason_v"], frozenset()):
+            return Failure(9, line.file, line.number, "reason is not in section reason_v")
     return None
 
 

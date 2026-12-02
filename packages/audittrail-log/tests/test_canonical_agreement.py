@@ -46,12 +46,14 @@ from audittrail_verify import canonical, schema
 from audittrail_verify.canonical import NotCanonical, parse_canonical
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
+from audittrail_verify.reasons import load_reasons
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 SPEC = Path(__file__).resolve().parents[3] / "spec"
 VECTORS = SPEC / "vectors"
 KEYRING = load_keyring(VECTORS / "keyring.json")
+REASONS = load_reasons(SPEC / "reasons.txt")
 
 EXAMPLES = settings(max_examples=300, derandomize=True, deadline=None, database=None)
 
@@ -280,7 +282,7 @@ def verifier_check(line: bytes) -> int:
     per call; the verifier reads it fresh each time.
     """
     SCRATCH_LOG.write_bytes(line + b"\n")
-    first = verify([SCRATCH_LOG], KEYRING)["first_failing_check"]
+    first = verify([SCRATCH_LOG], KEYRING, REASONS)["first_failing_check"]
     assert first != 3, "a one-line log cannot fail check 3"
     return 0 if first in (None, 5) else int(first)
 

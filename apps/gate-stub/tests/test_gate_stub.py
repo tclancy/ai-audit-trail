@@ -20,6 +20,7 @@ from audittrail.reasons import ReasonsError
 from audittrail.record import ZERO_HASH, Record, canonical_bytes
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
+from audittrail_verify.reasons import load_reasons
 from gate_stub import APP, MAX_BODY_BYTES, MAX_ORACLE_BYTES, Gate, open_gate, serve
 
 ORACLE_FILE = b'{"acct-1":100}\n'
@@ -110,7 +111,7 @@ def test_every_decision_is_on_disk_and_the_verifier_accepts_the_log(
     for body in (cart("acct-1", 100), cart("acct-1", 5), b"junk"):
         gate.decide(body)
     [log] = sorted((tmp_path / "log").glob("*.jsonl"))
-    report = verify([log], load_keyring(tmp_path / "keyring.json"))
+    report = verify([log], load_keyring(tmp_path / "keyring.json"), load_reasons(REASONS))
     assert report["first_failing_check"] is None
     assert report["records"] == 4
     assert report["prefix_unverified"] is False
@@ -302,7 +303,9 @@ def test_a_missing_oracle_file_is_a_logged_reject(gate: Gate, tmp_path: Path) ->
     (tmp_path / "oracle.json").unlink()
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
     report = verify(
-        sorted((tmp_path / "log").glob("*.jsonl")), load_keyring(tmp_path / "keyring.json")
+        sorted((tmp_path / "log").glob("*.jsonl")),
+        load_keyring(tmp_path / "keyring.json"),
+        load_reasons(REASONS),
     )
     assert report["first_failing_check"] is None and report["records"] == 2
 

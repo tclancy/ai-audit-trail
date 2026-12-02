@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The `audittrail-verify` command: checks 1–5, a JSON report on stdout, exit 0/2/3/4.
+"""The `audittrail-verify` command: checks 1–6 and 9, a JSON report on stdout, exit 0/2/3/4.
 
 Exit 3 covers every exception, as SPEC §5 requires, including bad arguments, unreadable
 files, and a stdout that cannot take the report; the report then carries `error` when it
-could be written at all. Not here yet: the reasons file (check 9), `--now` (checks 7 and 8),
-the anchor directory (check 8) and consumer action logs (check 10).
+could be written at all. A keyring or a reasons file that fails its format is exit 3 as
+well: both are the verifier's configuration (issues #30, #59). Not here yet: `--now` (checks
+7 and 8), the anchor directory (check 8) and consumer action logs (check 10).
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from typing import Any
 
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
+from audittrail_verify.reasons import load_reasons
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse `--keyring PATH FILE...`, verify, write the report, return the exit code.
+    """Parse `--keyring PATH --reasons PATH FILE...`, verify, write the report, return the exit.
 
     Never raises: any exception, including argparse's exit, becomes exit 3 with the error
     named in the report; a stdout that is closed or breaks mid-write is exit 3 too, with
@@ -29,7 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
         keyring = load_keyring(Path(args.keyring))
-        report = verify([Path(f) for f in args.files], keyring)
+        reasons = load_reasons(Path(args.reasons))
+        report = verify([Path(f) for f in args.files], keyring, reasons)
     except SystemExit as e:  # argparse: usage already on stderr
         report = {"exit": 3, "error": f"usage error ({e.code})"}
     except Exception as e:  # noqa: BLE001  SPEC §5: every exception is exit 3
@@ -48,12 +51,16 @@ def _write(report: dict[str, Any]) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
-    """Build the M1 argument set. Options for later checks are refused until they run."""
+    """Build the argument set. Options for later checks are refused until they run.
+
+    The keyring and the reasons file are both required: no run skips check 5 or check 9.
+    """
     parser = argparse.ArgumentParser(
         prog="audittrail-verify",
-        description="Verify an ai-audit-trail log against SPEC §5 checks 1-5.",
+        description="Verify an ai-audit-trail log against SPEC §5 checks 1-6 and 9.",
     )
     parser.add_argument("--keyring", required=True, help="SPEC §3.8 keyring file")
+    parser.add_argument("--reasons", required=True, help="SPEC §3.5 reasons file")
     parser.add_argument("files", nargs="+", help="log files in seq order")
     return parser
 

@@ -80,7 +80,7 @@ agent() {
 # verdict EXPECTED: run the verifier over the log; stop unless it exits EXPECTED.
 verdict() {
   rc=0
-  report=$(audittrail-verify --keyring /keyring/keyring.json "$LOG") || rc=$?
+  report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt "$LOG") || rc=$?
   printf 'verifier exit %s: %s\n' "$rc" "$report"
   [ "$rc" -eq "$1" ] || { printf 'scene 4: expected exit %s\n' "$1" >&2; exit 1; }
 }
@@ -98,7 +98,7 @@ disk() {
   printf 'byte restored\n'
   verdict 4
   want 4 "$report" '"first_failing_check": null'
-  want 4 "$report" '"not_implemented": [7, 8, 9, 10]'
+  want 4 "$report" '"not_implemented": [7, 8, 10]'
 }
 
 agent_oracle_down() {

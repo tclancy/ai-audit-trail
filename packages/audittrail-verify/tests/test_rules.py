@@ -59,7 +59,7 @@ def write_ring(tmp_path: Path, obj: dict[str, Any]) -> Path:
 
 def run(files: list[Path], keyring: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     """Run the CLI in-process; return the report with `exit` in it."""
-    code = main(["--keyring", str(keyring), *map(str, files)])
+    code = main(["--keyring", str(keyring), "--reasons", str(REASONS_FILE), *map(str, files)])
     report: dict[str, Any] = json.loads(capsys.readouterr().out)
     assert report["exit"] == code
     return report
@@ -136,9 +136,31 @@ def test_a_broken_stdout_is_exit_3(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("sys.stdout", Broken())
     files = sorted((VECTORS / "positive" / "genesis-boot").glob("*.jsonl"))
-    assert main(["--keyring", str(VECTORS / "keyring.json"), *map(str, files)]) == 3
+    assert (
+        main(
+            [
+                "--keyring",
+                str(VECTORS / "keyring.json"),
+                "--reasons",
+                str(REASONS_FILE),
+                *map(str, files),
+            ]
+        )
+        == 3
+    )
     monkeypatch.setattr("sys.stdout", None)
-    assert main(["--keyring", str(VECTORS / "keyring.json"), *map(str, files)]) == 3
+    assert (
+        main(
+            [
+                "--keyring",
+                str(VECTORS / "keyring.json"),
+                "--reasons",
+                str(REASONS_FILE),
+                *map(str, files),
+            ]
+        )
+        == 3
+    )
 
 
 # --- check 4 on its own --------------------------------------------------------
@@ -517,7 +539,7 @@ def test_every_malformed_keyring_is_refused_and_exits_3(
     with pytest.raises(BadKeyring):
         load_keyring(path)
     files = sorted((VECTORS / "positive" / "genesis-boot").glob("*.jsonl"))
-    assert main(["--keyring", str(path), *map(str, files)]) == 3
+    assert main(["--keyring", str(path), "--reasons", str(REASONS_FILE), *map(str, files)]) == 3
     capsys.readouterr()
 
 

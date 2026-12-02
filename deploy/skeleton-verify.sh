@@ -6,7 +6,7 @@
 # other exit, or any other report, fails. This script adds no check of its own and relaxes
 # none; it reads the verifier's report.
 set -u
-report=$(audittrail-verify --keyring /keyring/keyring.json /log/skeleton.0000000000000000.jsonl)
+report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt /log/skeleton.0000000000000000.jsonl)
 rc=$?
 printf '%s\n' "$report"
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 4 ]; then
