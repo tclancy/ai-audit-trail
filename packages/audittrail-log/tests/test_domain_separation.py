@@ -87,7 +87,8 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> SoftwareSigner:
 def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Freeze the consumer's clock 30 s after the approve vector's `ts`, so rule 6 passes.
 
-    Without it the vector is years old and rule 6 refuses every line, whatever its signature.
+    The vector's `ts` is fixed at 2026-10-10; against the real clock rule 6 refuses every
+    line, whatever its signature.
     """
     monkeypatch.setattr(
         "audittrail.approved._now", lambda: datetime(2026, 10, 10, 0, 0, 31, tzinfo=UTC)

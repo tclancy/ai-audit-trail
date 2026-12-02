@@ -158,16 +158,24 @@ def test_genesis_requires_seq_zero_boot_and_zero_prev(vectors_dir: Path) -> None
         dataclasses.replace(boot, cart_hash="sha256:" + "a" * 64)
 
 
-def test_a_decision_at_seq_zero_is_refused_for_its_type_alone(vectors_dir: Path) -> None:
-    """A decision that is sound in every other way is not a genesis record (check 2).
+@pytest.mark.parametrize(
+    ("vector", "record_type"),
+    [("decision-approve", "decision"), ("anchor", "anchor"), ("rotation", "rotation")],
+)
+def test_no_other_type_is_a_genesis_record(
+    vectors_dir: Path, vector: str, record_type: str
+) -> None:
+    """A decision, an anchor and a rotation at seq 0 are each refused for their type alone.
 
-    Its `cart_hash` and `prev` are both the zero-hash, as genesis requires, so the only thing
-    wrong with it is that seq 0 is not a boot. The same record at seq 1 with a real `prev`
-    is accepted, which shows nothing else about it is refused.
+    Each record comes from a vector with its `cart_hash` set to the zero-hash, which is
+    accepted at the record's own seq, so at seq 0 nothing is wrong but the type. A heartbeat
+    is not here: its type fixes a `cart_hash` that is not the zero-hash, so it can never meet
+    the other half of the genesis rule.
     """
-    decision = approve_decision(vectors_dir)
-    zeroed = dataclasses.replace(decision, cart_hash=ZERO_HASH)
-    assert zeroed.seq == 1
+    records = [Record.from_line(line) for line in log_lines(vectors_dir / "positive" / vector)]
+    record = next(r for r in records if r.type == record_type)
+    zeroed = dataclasses.replace(record, cart_hash=ZERO_HASH)
+    assert zeroed.seq > 0
     with pytest.raises(SchemaError, match="seq 0 must be a boot"):
         dataclasses.replace(zeroed, seq=0, prev=ZERO_HASH)
 
