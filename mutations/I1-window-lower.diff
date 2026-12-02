@@ -1,0 +1,15 @@
+diff --git a/packages/audittrail-log/src/audittrail/keyring.py b/packages/audittrail-log/src/audittrail/keyring.py
+index 1fbe59a..5116982 100644
+--- a/packages/audittrail-log/src/audittrail/keyring.py
++++ b/packages/audittrail-log/src/audittrail/keyring.py
+@@ -62,9 +62,7 @@ class Key:
+ 
+     def covers(self, seq: int) -> bool:
+         """Return whether `seq` lies in this key's window. Ignores retirement."""
+-        return self.valid_from_seq <= seq and (
+-            self.valid_to_seq is None or seq <= self.valid_to_seq
+-        )
++        return self.valid_to_seq is None or seq <= self.valid_to_seq
+ 
+ 
+ @final

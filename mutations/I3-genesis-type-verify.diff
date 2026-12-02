@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/schema.py b/packages/audittrail-verify/src/audittrail_verify/schema.py
+index 9299217..50ac51a 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/schema.py
++++ b/packages/audittrail-verify/src/audittrail_verify/schema.py
+@@ -109,7 +109,7 @@ def check_record(obj: dict[str, Any]) -> None:
+     if obj["type"] == "boot" and obj["reason"] not in ("R_BOOT", "R_BOOT_TRUNCATED"):
+         raise NotRecord("reason: a boot record carries R_BOOT or R_BOOT_TRUNCATED")
+     _check_decision_rules(obj)
+-    if obj["seq"] == 0 and (obj["type"] != "boot" or obj["cart_hash"] != ZERO_HASH):
++    if obj["seq"] == 0 and obj["cart_hash"] != ZERO_HASH:
+         raise NotRecord("seq 0 must be a boot record with the zero-hash cart_hash")
+ 
+ 

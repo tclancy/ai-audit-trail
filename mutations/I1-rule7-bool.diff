@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/approved.py b/packages/audittrail-log/src/audittrail/approved.py
+index 281c1c4..9f95943 100644
+--- a/packages/audittrail-log/src/audittrail/approved.py
++++ b/packages/audittrail-log/src/audittrail/approved.py
+@@ -256,8 +256,6 @@ def _rule_7_unseen(record: Record, seen: SeenStore) -> None:
+     is a `TypeError`; a store that raises propagates its own exception.
+     """
+     result = seen.first_use(record.request_id)
+-    if type(result) is not bool:
+-        raise TypeError("seen.first_use(): not a bool")
+     if result is not True:
+         raise GateError("rule 7: request_id already acted on")
+ 
