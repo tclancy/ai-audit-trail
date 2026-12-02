@@ -23,6 +23,7 @@ from cryptography.exceptions import InvalidSignature
 
 SPEC = Path(__file__).resolve().parents[3] / "spec"
 VECTORS = SPEC / "vectors"
+REASONS = VECTORS.parent / "reasons.txt"
 SHARED_KEYRING = VECTORS / "keyring.json"
 ANCHOR_DOMAIN = b"ai-audit-trail/v1/anchor\x00"
 """SPEC §3.3, anchor submissions."""
@@ -51,7 +52,7 @@ def signed_bytes(obj: dict[str, Any]) -> tuple[bytes, bytes]:
 
 def run(files: list[Path], capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     """Run the CLI in-process against the shared keyring; return the report."""
-    code = main(["--keyring", str(SHARED_KEYRING), *map(str, files)])
+    code = main(["--keyring", str(SHARED_KEYRING), "--reasons", str(REASONS), *map(str, files)])
     report: dict[str, Any] = json.loads(capsys.readouterr().out)
     assert report["exit"] == code
     return report

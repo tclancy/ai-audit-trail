@@ -234,7 +234,7 @@ Behavioral rules (each pinned in §7):
 
 ## 5. Verifier (`audittrail-verify`)
 
-Input: ordered log files, keyring, reasons file, optional anchor directory (pulled from the sink by a separate tool so the verifier has no cloud dependencies), optional consumer action logs, and an optional `--now <RFC 3339 UTC>` that replaces the wall clock for the staleness check (7) and the anchor-cadence check (8). `--now` exists so a fixed-date conformance vector can be verified to exit 0; a production run never passes it, and a report records which clock was used. Output: JSON report; exit codes: `0` all checks ran and passed; `2` failure; `3` I/O or internal error (every exception is caught and mapped to 3; a keyring that fails §3.8, or the §3.1 depth bound that §3.7 applies to it, is `3` and never `2`, because the keyring is the verifier's configuration and no log has been judged, issue #30); `4` passed but one or more checks were skipped or the prefix is unverified. **CI requires 0.**
+Input: ordered log files, keyring, reasons file, optional anchor directory (pulled from the sink by a separate tool so the verifier has no cloud dependencies), optional consumer action logs, and an optional `--now <RFC 3339 UTC>` that replaces the wall clock for the staleness check (7) and the anchor-cadence check (8). `--now` exists so a fixed-date conformance vector can be verified to exit 0; a production run never passes it, and a report records which clock was used. Output: JSON report; exit codes: `0` all checks ran and passed; `2` failure; `3` I/O or internal error (every exception is caught and mapped to 3; a keyring that fails §3.8, or the §3.1 depth bound that §3.7 applies to it, is `3` and never `2`, because the keyring is the verifier's configuration and no log has been judged, issue #30; a reasons file that fails §3.5 is `3` and never `2` for the same reason, issue #59); `4` passed but one or more checks were skipped or the prefix is unverified. **CI requires 0.**
 
 Checks, all mandatory when their inputs are present:
 
@@ -246,7 +246,7 @@ Checks, all mandatory when their inputs are present:
 6. `boot` changes only at `boot` records; `mono` non-decreasing within a `boot`; `ts` non-decreasing across the file set.
 7. Heartbeats: `heartbeat_s` is read from the most recent `boot` record (not from the command line). No two consecutive records may be more than `2 × heartbeat_s` apart in `ts` without a `heartbeat` between them. **Staleness:** if `now − last.ts > 2 × heartbeat_s`, report `stale`, where `now` is the wall clock unless `--now` was given.
 8. Anchors (when the anchor directory is present): every `anchor` record's `oracle_ref` matches the sha256 of a sink receipt line; every sink receipt's `head` equals the hash of the record at its `seq`; sink receipts are checked for forks (two receipts for one `seq`, or heads that do not descend); **`record.ts` at an anchored seq ≤ `sink_ts` + 60 s** (fabricated timestamps bounded by the sink's clock); **anchor cadence:** no more than `anchor_every` decision records and no more than `anchor_max_s` of `ts` between anchors, and the head must be anchored within `anchor_max_s` of `last.ts` — otherwise `anchor_gap`.
-9. Reasons: `reason` present in section `reason_v`.
+9. Reasons: `reason` present in section `reason_v`. A `reason_v` the reasons file has no section for is a failure. The verifier reads the file with its own code, to §3.5 exactly.
 10. Reconciliation (when consumer action logs are present): every acted-upon receipt's `(log_id, seq, hash)` must equal the line at that `seq` in the log. A mismatch is `unlogged_approval` and is the most severe finding the verifier produces.
 
 The verifier package has no imports from `audittrail-log`. Its import root is `audittrail_verify`. It is tested against committed fixtures in `spec/`, never against logs produced by `audittrail-log` in the same test run.
@@ -401,6 +401,10 @@ Nesting depth and line length were silent in §3 and §5; the round-two adversar
 ## 14e. Vectors for check 6 (2026-12-01)
 
 §11 had no vector that fails check 6 and no positive vector with a second `boot` record, so a second implementation had nothing to test the check against, and the Python verifier, whose tests never sign, could not show that it runs the check at all. Settled by a human on issue #60: three negative vectors, one per rule of check 6, and one positive `restart` vector. No existing vector changes. The wire-format version `v` stays 1.
+
+## 14f. The reasons file is the verifier's configuration (2026-12-01)
+
+§5 named the reasons file as an input and did not say what a verifier does when it cannot be read. Settled by a human on issue #59: a reasons file that fails §3.5 is exit `3`, as a keyring that fails §3.8 is (issue #30). A well-formed reasons file that does not list a record's reason judges the log, and that is check 9 and exit `2`. No vector changes.
 
 ## 15. Sources
 
