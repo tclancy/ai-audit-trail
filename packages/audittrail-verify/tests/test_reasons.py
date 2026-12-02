@@ -48,6 +48,7 @@ def test_codes_belong_to_their_own_section() -> None:
 MALFORMED: dict[str, object] = {
     "not-bytes": "[v=1]\nR_BOOT\n",
     "bytearray": bytearray(b"[v=1]\nR_BOOT\n"),
+    "bytes-subclass": type("Sub", (bytes,), {})(b"[v=1]\nR_BOOT\n"),
     "empty": b"",
     "no-final-newline": b"[v=1]\nR_BOOT",
     "trailing-blank-line": b"[v=1]\nR_BOOT\n\n",
@@ -164,6 +165,27 @@ def test_check_9_reads_the_section_the_record_names() -> None:
     assert _check_9_reasons(lines_for(moved), moved, two) is None
 
 
+def test_check_9_crosses_a_file_boundary_and_names_the_second_file() -> None:
+    """An unlisted reason is reported in its own file, whichever of the two files holds it."""
+    logs = sorted((VECTORS / "positive" / "rotation-two-files").glob("*.jsonl"))
+    assert len(logs) == 2
+    lines: list[Line] = []
+    for log in logs:
+        raw = log.read_bytes().removesuffix(b"\n").split(b"\n")
+        lines += [Line(log.name, n, data) for n, data in enumerate(raw, start=1)]
+    records = [parse_canonical(line.data) for line in lines]
+    reasons = load_reasons(REASONS)
+    assert _check_9_reasons(lines, records, reasons) is None
+    first_of_second = next(i for i, line in enumerate(lines) if line.file == logs[1].name)
+    assert 0 < first_of_second < len(lines) and lines[first_of_second].number == 1
+    for index, where in ((first_of_second, (logs[1].name, 1)), (1, (logs[0].name, 2))):
+        broken = [*records]
+        broken[index] = {**records[index], "reason": "R_NOT_A_REASON"}
+        failure = _check_9_reasons(lines, broken, reasons)
+        assert failure is not None
+        assert (failure.file, failure.line) == where
+
+
 # --- the CLI: the reasons file is configuration (issue #59) -----------------------
 
 
@@ -215,6 +237,34 @@ def test_a_reasons_file_that_fails_its_format_is_exit_3_never_2(
     code, report = run(path, capsys)
     assert code == 3
     assert "first_failing_check" not in report and "failures" not in report
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--keyring", "K", "--reasons", "BLANK", "--reasons", "R"],
+        ["--keyring", "K", "--reasons", "R", "--reasons", "R"],
+        ["--keyring", "K", "--keyring", "K", "--reasons", "R"],
+        ["--keyring", "K", "--reas", "BLANK", "--reasons", "R"],
+    ],
+    ids=[
+        "reasons-bad-then-good",
+        "reasons-twice",
+        "keyring-twice",
+        "reasons-short-then-full",
+    ],
+)
+def test_a_repeated_option_is_a_usage_error(
+    argv: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 3: the last of two paths does not quietly win, however the option is spelled."""
+    blank = tmp_path / "blank.txt"
+    blank.write_bytes(b"\n")
+    paths = {"K": str(VECTORS / "keyring.json"), "R": str(REASONS), "BLANK": str(blank)}
+    [log] = sorted((VECTORS / "positive" / "decision-approve").glob("*.jsonl"))
+    code = main([*(paths.get(a, a) for a in argv), str(log)])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 3 and "usage" in report["error"]
 
 
 def test_the_reasons_argument_is_required(capsys: pytest.CaptureFixture[str]) -> None:

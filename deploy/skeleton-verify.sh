@@ -1,5 +1,5 @@
 #!/bin/sh
-# The verifier step of `make skeleton`. In M1 the verifier runs checks 1-5 only, so on a
+# The verifier step of `make skeleton`. The verifier does not run checks 7, 8 and 10 yet, so on a
 # sound log its exit is 4 ("not every check ran", SPEC §5), never 0. The skeleton passes
 # only when the report says no check failed, the prefix is verified (the log starts at
 # seq 0) and the log holds exactly the boot record and the scenario's one decision. Any

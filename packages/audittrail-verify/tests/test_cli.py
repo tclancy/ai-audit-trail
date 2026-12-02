@@ -56,10 +56,10 @@ NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
 
 
 @pytest.mark.parametrize("name", POSITIVE)
-def test_every_positive_vector_passes_checks_1_to_6_with_its_hashes_and_exits_4(
+def test_every_positive_vector_passes_every_check_run_with_its_hashes_and_exits_4(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Checks 1–6 pass, the report names them, and the hashes equal vector.hash line for line.
+    """Checks 1–6 and 9 pass, the report names them, and the hashes equal vector.hash line for line.
 
     Exit is 4, not 0, because checks 7, 8 and 10 have not run (SPEC §5: 0 means all checks ran).
     It becomes 0 when M2 implements them and `not_implemented` is empty.

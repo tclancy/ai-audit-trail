@@ -54,15 +54,34 @@ def _parser() -> argparse.ArgumentParser:
     """Build the argument set. Options for later checks are refused until they run.
 
     The keyring and the reasons file are both required: no run skips check 5 or check 9.
+    Each is given exactly once: a repeated option is a usage error, so the last of two paths
+    never quietly wins. Does not refuse argparse's unambiguous abbreviations (`--reas`),
+    which still name the same option.
     """
     parser = argparse.ArgumentParser(
         prog="audittrail-verify",
         description="Verify an ai-audit-trail log against SPEC §5 checks 1-6 and 9.",
     )
-    parser.add_argument("--keyring", required=True, help="SPEC §3.8 keyring file")
-    parser.add_argument("--reasons", required=True, help="SPEC §3.5 reasons file")
+    parser.add_argument("--keyring", required=True, action=_Once, help="SPEC §3.8 keyring file")
+    parser.add_argument("--reasons", required=True, action=_Once, help="SPEC §3.5 reasons file")
     parser.add_argument("files", nargs="+", help="log files in seq order")
     return parser
+
+
+class _Once(argparse.Action):
+    """Store an option's value the first time it is given; a second time is a usage error."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        """Set the value, or end the parse if it is already set. Does not read the file."""
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"{option_string} given more than once")
+        setattr(namespace, self.dest, values)
 
 
 if __name__ == "__main__":  # pragma: no cover
