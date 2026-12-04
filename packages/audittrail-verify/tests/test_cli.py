@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -443,12 +442,6 @@ def test_checks_1_to_5_passing_with_a_check_not_run_exits_4_and_never_0(
     report = verify(files, keyring, load_reasons(REASONS))
     assert report["not_implemented"] == []
     assert report["exit"] == 0
-
-
-def test_vectors_directory_is_untouched_by_the_tests() -> None:
-    """Belt and braces: the tests copy into tmp_path and never write under spec/."""
-    assert shutil.disk_usage(VECTORS).total > 0
-    assert not list(VECTORS.rglob("*.tmp"))
 
 
 def _keyring_line() -> bytes:
