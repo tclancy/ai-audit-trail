@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 0f9aa3e..b9fdfab 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -157,7 +157,7 @@ def _check_5_signatures(
+     """
+     for i, (line, record) in enumerate(zip(lines, records, strict=True)):
+         problem = _signature_problem(record, keyring)
+-        if problem is None and i > 0:
++        if problem is None and i > 1:
+             problem = _succession_problem(records[i - 1], record, keyring)
+         if problem is not None:
+             return Failure(5, line.file, line.number, problem)

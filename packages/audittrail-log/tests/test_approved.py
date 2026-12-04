@@ -116,10 +116,18 @@ def from_wire(line: bytes, keyring: Keyring, **overrides: Any) -> Approved:
 
 def resigned(line: bytes, **changes: Any) -> bytes:
     """The line with `changes` applied and re-signed by gate-test-1, as canonical bytes."""
+    return signed_with("gate-test-1", line, **changes)
+
+
+def signed_with(seed_of: str, line: bytes, **changes: Any) -> bytes:
+    """The line with `changes` applied, signed with the published seed of the kid `seed_of`.
+
+    Does not set the record's `kid`; a caller that wants it to name the signer passes it.
+    """
     fields = dataclasses.asdict(Record.from_line(line))
     fields.update(changes)
     del fields["sig"]
-    signer = SoftwareSigner("gate-test-1", seed("gate-test-1"))
+    signer = SoftwareSigner(seed_of, seed(seed_of))
     signature = signer.sign(DOMAIN_RECORD, canonical_bytes(fields))
     fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
     return canonical_bytes(fields)
@@ -158,7 +166,7 @@ def test_the_approve_vector_is_approved_once(
     assert approved.line == approve_line
     assert approved.entry.seq == 1
     assert approved.entry.request_id == "01JAR000000000000000000001"
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 7"):
         from_wire(approve_line, keyring, seen=seen)
 
 
@@ -184,7 +192,7 @@ def test_rule_1_rejects_non_canonical_bytes(
         approve_line[:-5] + b"A" + approve_line[-4:],
         b"",
     ):
-        with pytest.raises(GateError):
+        with pytest.raises(GateError, match="rule 1: (?!not a|reason is not)"):
             from_wire(bad, keyring)
 
 
@@ -192,9 +200,9 @@ def test_rule_1_rejects_a_reject_record_and_a_non_decision_record(
     keyring: Keyring, clock: None
 ) -> None:
     """A valid, signed `reject` is not an approval; a boot record is not a decision."""
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 1: not an approval"):
         from_wire(vector_lines("positive/decision-reject")[1], keyring)
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 1: not a(n approval| decision record)"):
         from_wire(vector_lines("positive/genesis-boot")[0], keyring)
 
 
@@ -260,18 +268,65 @@ def test_reasons_of_the_wrong_type_is_a_caller_bug(
 
 def test_rule_1_a_non_bytes_line_is_refused(keyring: Keyring, clock: None) -> None:
     """A str, even of the right characters, is not wire bytes."""
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 1: line is not bytes"):
         from_wire(vector_lines("positive/decision-approve")[1].decode("ascii"), keyring)  # type: ignore[arg-type]
 
 
 # --- rule 2: signature, role, window, not retired ----------------------------
 
 
-def test_rule_2_rejects_a_kid_outside_its_window(rotation_keyring: Keyring, clock: None) -> None:
-    """The retired-kid vector: seq 4 signed by gate-test-1, whose window ends at 2."""
+def test_rule_2_rejects_a_kid_outside_its_window(
+    rotation_keyring: Keyring, clock: None, dev: None
+) -> None:
+    """Past the end of one key's window, and before the start of another's: both refused.
+
+    The retired-kid vector's seq 4 is signed by gate-test-1, whose window ends at 2; that
+    key is also retired, and either reason is a correct refusal. The approve line re-signed
+    by gate-test-2 at seq 1 and at seq 2 is below that key's start at 3; that key is not
+    retired, so only the lower bound of the window refuses it, and at seq 3 it is approved.
+    """
     line = vector_lines("negative/retired-kid")[4]
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: (seq is outside the kid's window|kid is retired)"):
         from_wire(line, rotation_keyring)
+    approve = vector_lines("positive/decision-approve")[1]
+    assert not rotation_keyring.retired("gate-test-2")
+    for seq in (1, 2):
+        early = signed_with("gate-test-2", approve, kid="gate-test-2", seq=seq)
+        with pytest.raises(GateError, match="rule 2: seq is outside the kid's window"):
+            from_wire(early, rotation_keyring)
+    at_start = signed_with("gate-test-2", approve, kid="gate-test-2", seq=3)
+    assert from_wire(at_start, rotation_keyring).entry.seq == 3
+
+
+def test_a_closed_window_still_has_its_lower_bound(clock: None, dev: None) -> None:
+    """A key valid for seq 3 to 5 does not cover seq 2, and does cover 3 and 5.
+
+    Asked of the keyring directly, because a consumer refuses a key with an end to its
+    window as retired whatever the seq.
+    """
+    obj = parse_object((VECTORS / "positive" / "rotation" / "keyring.json").read_bytes()[:-1])
+    obj["keys"][1]["valid_to_seq"] = 5
+    closed = Keyring.from_bytes(canonical_bytes(obj))
+    approve = vector_lines("positive/decision-approve")[1]
+    for seq in (3, 5):
+        inside = signed_with("gate-test-2", approve, kid="gate-test-2", seq=seq)
+        closed.check_record_signature(Record.from_line(inside))
+    for seq in (2, 6):
+        outside = signed_with("gate-test-2", approve, kid="gate-test-2", seq=seq)
+        with pytest.raises(KeyringError, match="seq is outside the kid's window"):
+            closed.check_record_signature(Record.from_line(outside))
+
+
+def test_a_key_window_includes_both_of_its_ends(rotation_keyring: Keyring) -> None:
+    """Every line of the rotation vector verifies: seq 2 under 0..2 and seq 3 under 3..
+
+    The rotation record at seq 2 is the last its key may sign and the record at seq 3 is the
+    first the next key may sign, so a window that excluded either end would refuse one.
+    """
+    records = [Record.from_line(line) for line in vector_lines("positive/rotation")]
+    assert [(r.seq, r.kid) for r in records[2:4]] == [(2, "gate-test-1"), (3, "gate-test-2")]
+    for record in records:
+        rotation_keyring.check_record_signature(record)
 
 
 def test_rule_2_the_window_belongs_to_the_keyring_not_the_line(
@@ -288,7 +343,7 @@ def test_rule_2_rejects_a_retired_key_even_inside_its_window(
 ) -> None:
     """seq 1 by gate-test-1 is inside 0..2, but the key is retired; grace is I14 (M2)."""
     line = vector_lines("positive/rotation")[1]
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: kid is retired"):
         from_wire(line, rotation_keyring)
 
 
@@ -299,13 +354,13 @@ def test_rule_2_rejects_a_tampered_signature(
     fields = dataclasses.asdict(Record.from_line(approve_line))
     sig = fields["sig"]
     changed = sig[:20] + ("A" if sig[20] != "A" else "B") + sig[21:]
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: signature does not verify"):
         from_wire(canonical_bytes({**fields, "sig": changed}), keyring)
     signer = SoftwareSigner("gate-test-2", seed("gate-test-2"))
     del fields["sig"]
     signature = signer.sign(DOMAIN_RECORD, canonical_bytes(fields))
     fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: signature does not verify"):
         from_wire(canonical_bytes(fields), keyring)
 
 
@@ -322,7 +377,7 @@ def test_rule_2_rejects_a_non_canonical_base64_signature(
     assert sig.endswith("A==")
     malleable = sig[:-3] + "B=="
     assert base64.b64decode(malleable[8:]) == base64.b64decode(sig[8:])
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: sig is not canonical base64"):
         from_wire(canonical_bytes({**fields, "sig": malleable}), keyring)
 
 
@@ -331,10 +386,10 @@ def test_rule_2_rejects_an_unknown_kid_and_a_sink_role(
 ) -> None:
     """A keyring without the kid, and one where the kid's role is sink."""
     without = Keyring.from_bytes(keyring_bytes(keys=[parse_object(keyring_bytes())["keys"][1]]))
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: kid is not in the keyring"):
         from_wire(approve_line, without)
     as_sink = Keyring.from_bytes(key_bytes(role="sink"))
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: kid is not a gate key"):
         from_wire(approve_line, as_sink)
 
 
@@ -343,12 +398,12 @@ def test_rule_2_rejects_an_unknown_kid_and_a_sink_role(
 
 def test_rule_3_rejects_another_log_id(approve_line: bytes, keyring: Keyring, clock: None) -> None:
     """The consumer's configured log_id must equal the record's and the keyring's."""
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 3"):
         from_wire(approve_line, keyring, log_id="other")
     other_ring = Keyring.from_bytes(keyring_bytes(log_id="other"))
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule [23]: "):
         from_wire(approve_line, other_ring, log_id="test")
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule [23]: "):
         from_wire(approve_line, other_ring, log_id="other")
 
 
@@ -357,7 +412,7 @@ def test_rule_3_rejects_another_log_id(approve_line: bytes, keyring: Keyring, cl
 
 def test_rule_4_rejects_another_app(approve_line: bytes, keyring: Keyring, clock: None) -> None:
     """A receipt for test-app authorizes nothing for other-app."""
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 4"):
         from_wire(approve_line, keyring, app="other-app")
 
 
@@ -372,12 +427,12 @@ def test_rule_5_rejects_a_candidate_with_another_hash(
     A decision record with the zero-hash in `cart_hash` is schema-valid at seq != 0, so a
     comparison that treated the zero-hash as "unbound, so anything goes" would be a bypass.
     """
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 5"):
         from_wire(approve_line, keyring, candidate=Cart(amount=101))
     unbound = resigned(approve_line, cart_hash=ZERO_HASH)
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 5"):
         from_wire(unbound, keyring, candidate=Cart())
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 5"):
         from_wire(unbound, keyring, candidate=EmptyCart())
 
 
@@ -411,7 +466,7 @@ def test_rule_6_rejects_a_receipt_older_than_max_age(
         "audittrail.approved._now",
         lambda: APPROVE_TS.replace(minute=1, second=1, microsecond=1000),
     )
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 6: receipt is older"):
         from_wire(approve_line, keyring)
 
 
@@ -453,14 +508,14 @@ def test_rule_6_rejects_a_receipt_dated_further_ahead_than_skew(
     now_is(timedelta(seconds=60))
     assert from_wire(approve_line, keyring).entry.seq == 1
     now_is(timedelta(seconds=60, milliseconds=1))
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 6: receipt is dated"):
         from_wire(approve_line, keyring)
     now_is(timedelta(seconds=5))
     assert from_wire(approve_line, keyring, skew_s=5).entry.seq == 1
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 6: receipt is dated"):
         from_wire(approve_line, keyring, skew_s=4)
     now_is(timedelta(milliseconds=1))
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 6: receipt is dated"):
         from_wire(approve_line, keyring, skew_s=0)
     now_is(timedelta(0))
     assert from_wire(approve_line, keyring, skew_s=0).entry.seq == 1
@@ -471,7 +526,7 @@ def test_rule_6_a_ts_that_matches_the_regex_but_is_no_date_is_refused(
 ) -> None:
     """Month 13 passes the §3.1 regex and the signature; the freshness check still refuses."""
     line = resigned(vector_lines("positive/decision-approve")[1], ts="2026-13-10T00:00:01.000Z")
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 6: ts is not a date"):
         from_wire(line, keyring)
 
 
@@ -483,10 +538,10 @@ def test_rule_7_a_refused_receipt_does_not_burn_its_request_id(
 ) -> None:
     """A copy refused on rule 5 leaves the id unseen; the bound copy then passes once."""
     seen = InMemorySeenStore()
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 5"):
         from_wire(approve_line, keyring, seen=seen, candidate=Cart(amount=1))
     assert from_wire(approve_line, keyring, seen=seen).entry.seq == 1
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 7"):
         from_wire(approve_line, keyring, seen=seen)
 
 
@@ -500,27 +555,62 @@ def test_rule_7_the_store_is_asked_last(approve_line: bytes, keyring: Keyring, c
             """Raise, so the test can tell whether the store was reached."""
             raise RuntimeError("store asked")
 
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 4"):
         from_wire(approve_line, keyring, seen=Exploding(), app="other-app")
+    with pytest.raises(GateError, match="rule 5"):
+        from_wire(approve_line, keyring, seen=Exploding(), candidate=Cart(amount=1))
+    with pytest.raises(GateError, match="rule 6"):
+        from_wire(approve_line, keyring, seen=Exploding(), skew_s=0, max_age_s=29)
     with pytest.raises(RuntimeError):
         from_wire(approve_line, keyring, seen=Exploding())
 
 
+def test_rule_7_a_receipt_refused_as_not_yet_valid_can_still_be_used_once(
+    approve_line: bytes, keyring: Keyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A receipt dated ahead of the consumer's clock is refused without marking its id.
+
+    One second before the receipt's `ts` with no skew allowed it is rule 6; with the clock
+    caught up, the same store approves it, then refuses the replay.
+    """
+    seen = InMemorySeenStore()
+    monkeypatch.setattr("audittrail.approved._now", lambda: APPROVE_TS - timedelta(seconds=1))
+    with pytest.raises(GateError, match="rule 6: receipt is dated"):
+        from_wire(approve_line, keyring, seen=seen, skew_s=0)
+    monkeypatch.setattr("audittrail.approved._now", lambda: APPROVE_TS)
+    assert from_wire(approve_line, keyring, seen=seen, skew_s=0).entry.seq == 1
+    with pytest.raises(GateError, match="rule 7"):
+        from_wire(approve_line, keyring, seen=seen, skew_s=0)
+
+
+class Answering:
+    """A SeenStore that answers every id with whatever it was built with."""
+
+    def __init__(self, result: object) -> None:
+        """Hold the canned answer."""
+        self.result = result
+
+    def first_use(self, request_id: str) -> bool:
+        """Return the canned answer, whatever its type."""
+        return self.result  # type: ignore[return-value]
+
+
 @pytest.mark.parametrize("result", ["yes", 1, None, 0, object()])
-def test_rule_7_only_a_literal_true_from_the_store_is_first_use(
+def test_rule_7_an_answer_that_is_not_a_bool_is_a_type_error(
     approve_line: bytes, keyring: Keyring, clock: None, result: object
 ) -> None:
-    """A truthy string or a 1 is not True; a non-bool is a TypeError, False is a refusal."""
+    """A truthy string or a 1 is not True and a 0 is not False: the store is broken, not asked."""
+    with pytest.raises(TypeError, match="not a bool"):
+        from_wire(approve_line, keyring, seen=Answering(result))
 
-    class Answering:
-        """A SeenStore that answers with whatever the test says."""
 
-        def first_use(self, request_id: str) -> bool:
-            """Return the canned result."""
-            return result  # type: ignore[return-value]
-
-    with pytest.raises((GateError, TypeError)):
-        from_wire(approve_line, keyring, seen=Answering())
+def test_rule_7_false_is_a_refusal_and_true_is_first_use(
+    approve_line: bytes, keyring: Keyring, clock: None
+) -> None:
+    """The two bools are the only answers that are not an error, and only True approves."""
+    with pytest.raises(GateError, match="rule 7"):
+        from_wire(approve_line, keyring, seen=Answering(False))
+    assert from_wire(approve_line, keyring, seen=Answering(True)).entry.seq == 1
 
 
 def test_in_memory_seen_store_is_first_use_once_across_threads() -> None:
@@ -770,7 +860,7 @@ def test_a_retired_key_cannot_sign_on_under_an_alias(
     with pytest.raises(KeyringError):
         Keyring.from_bytes(canonical_bytes({**obj, "keys": [*obj["keys"], alias]}))
     line = resigned(vector_lines("positive/rotation")[1], kid="gate-test-1b")
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: kid is not in the keyring"):
         from_wire(line, rotation_keyring)
 
 

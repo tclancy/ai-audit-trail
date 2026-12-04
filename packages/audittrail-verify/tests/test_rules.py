@@ -297,6 +297,25 @@ def test_boot_reason_and_genesis_shape_rules() -> None:
     check_record({**decision, "seq": 7})
 
 
+@pytest.mark.parametrize(
+    ("vector", "record_type"),
+    [("decision-approve", "decision"), ("anchor", "anchor"), ("rotation", "rotation")],
+)
+def test_no_other_type_is_a_genesis_record(vector: str, record_type: str) -> None:
+    """A decision, an anchor and a rotation at seq 0 are each refused for their type alone.
+
+    Each record comes from a vector with its `cart_hash` set to the zero-hash, which the
+    schema accepts at the record's own seq, so at seq 0 nothing is wrong but the type. A
+    heartbeat is not here: its type fixes a `cart_hash` that is not the zero-hash, so it can
+    never meet the other half of the genesis rule.
+    """
+    record = next(r for r in records_of(f"positive/{vector}") if r["type"] == record_type)
+    zeroed = {**record, "cart_hash": ZERO_HASH}
+    check_record(zeroed)
+    with pytest.raises(NotRecord, match="seq 0 must be a boot"):
+        check_record({**zeroed, "seq": 0, "prev": ZERO_HASH})
+
+
 REASONS_FILE = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
 RESERVED_REASONS = ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
 CANARIES = ["pass", "fail", "not_run"]

@@ -6,6 +6,7 @@ in a temporary directory. Nothing is produced by `audittrail`, which is never im
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ from typing import Any
 
 import pytest
 from audittrail_verify import checks
+from audittrail_verify.canonical import canonical_bytes, parse_object
 from audittrail_verify.checks import verify
 from audittrail_verify.cli import main
 from audittrail_verify.keyring import load_keyring
@@ -119,18 +121,177 @@ def test_a_deleted_line_is_a_seq_gap_and_an_edited_byte_breaks_the_chain_after_i
 
 
 def test_a_file_set_not_starting_at_seq_0_exits_4_and_never_0(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The second file of rotation-two-files alone: every line verifies, prefix is unverified."""
+    """The second file of rotation-two-files alone: every line verifies, prefix is unverified.
+
+    Run with no check listed as not implemented, so the only thing between this file set and
+    exit 0 is its missing prefix. The whole set, under the same condition, exits 0.
+    """
+    monkeypatch.setattr(checks, "NOT_IMPLEMENTED", ())
     files = vector_files("positive/rotation-two-files")
     assert len(files) == 2
     code, report = run(files[1:], keyring_for("positive/rotation-two-files"), capsys)
-    assert code == 4
+    assert report["not_implemented"] == []
     assert report["prefix_unverified"] is True
     assert report["failures"] == []
+    assert code == 4
     code, report = run(files, keyring_for("positive/rotation-two-files"), capsys)
     assert report["prefix_unverified"] is False
-    assert code == 4  # checks 7, 8 and 10 skipped; 0 once they run (M2)
+    assert code == 0
+
+
+def without_first_lines(tmp_path: Path, vector: str, drop: int, split_after: int) -> list[Path]:
+    """Two files holding a single-file vector's lines from index `drop` on, cut in two.
+
+    Lines are removed and moved between files; no byte of any line changes, so every
+    signature and every `prev` still holds. Does not rename for seq; the verifier takes the
+    order it is given.
+    """
+    [src] = vector_files(vector)
+    lines = src.read_bytes().removesuffix(b"\n").split(b"\n")[drop:]
+    first, second = tmp_path / "first.jsonl", tmp_path / "second.jsonl"
+    first.write_bytes(b"\n".join(lines[:split_after]) + b"\n")
+    second.write_bytes(b"\n".join(lines[split_after:]) + b"\n")
+    return [first, second]
+
+
+@pytest.mark.parametrize(
+    ("vector", "drop", "first_type"),
+    [("positive/rotation", 1, "decision"), ("positive/restart", 2, "boot")],
+    ids=["starts-at-seq-1", "starts-at-a-restart-boot"],
+)
+def test_a_missing_prefix_is_exit_4_however_the_rest_is_shaped(
+    vector: str,
+    drop: int,
+    first_type: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Several records in two files, starting at seq 1 or at a later boot: still unverified.
+
+    The rule is about the first record's `seq` and nothing else: not how many files or
+    records follow, not how far from 0 it is, and not whether the first record is a boot.
+    """
+    monkeypatch.setattr(checks, "NOT_IMPLEMENTED", ())
+    files = without_first_lines(tmp_path, vector, drop, split_after=1)
+    first = parse_object(files[0].read_bytes().removesuffix(b"\n"))
+    assert (first["seq"], first["type"]) == (drop, first_type)
+    code, report = run(files, keyring_for(vector), capsys)
+    assert report["failures"] == []
+    assert report["records"] >= 2
+    assert report["prefix_unverified"] is True
+    assert code == 4
+
+
+def test_the_chain_and_the_succession_hold_across_a_file_boundary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The first record of a second file is compared with the last record of the first.
+
+    rotation-two-files rotates exactly at the boundary: the first file ends with the
+    rotation record at seq 2 and the second starts with seq 3 under the new key. Editing a
+    byte of the first file's last line is check 4 at line 1 of the second file. A keyring
+    whose new key starts one seq early is check 5 at the same line, which is the fourth
+    record of the set.
+    """
+    files = vector_files("positive/rotation-two-files")
+    lines = files[0].read_bytes().split(b"\n")
+    changed = lines[2].replace(b'"model_id":"test-model-1"', b'"model_id":"test-model-2"')
+    assert changed != lines[2] and lines[3] == b""
+    edited = tmp_path / files[0].name
+    edited.write_bytes(b"\n".join([*lines[:2], changed, b""]))
+    code, report = run([edited, files[1]], keyring_for("positive/rotation-two-files"), capsys)
+    assert (code, report["first_failing_check"]) == (2, 4)
+    assert (report["failures"][0]["file"], report["failures"][0]["line"]) == (str(files[1]), 1)
+    code, report = run(files, overlapping_keyring(tmp_path), capsys)
+    assert (code, report["first_failing_check"]) == (2, 5)
+    assert (report["failures"][0]["file"], report["failures"][0]["line"]) == (str(files[1]), 1)
+    assert "does not start right after the rotation" in report["failures"][0]["message"]
+
+
+def overlapping_keyring(tmp_path: Path) -> Path:
+    """The rotation vectors' keyring with gate-test-2's window starting at 2, not 3.
+
+    Both rotation vectors carry the same keyring. Every record of either stays inside its
+    key's window under this one; only the succession rule is broken.
+    """
+    ring = parse_object(keyring_for("positive/rotation").read_bytes().removesuffix(b"\n"))
+    assert [k["valid_from_seq"] for k in ring["keys"]] == [0, 3, 0]
+    ring["keys"][1]["valid_from_seq"] = 2
+    path = tmp_path / "overlapping-keyring.json"
+    path.write_bytes(canonical_bytes(ring) + b"\n")
+    return path
+
+
+def test_an_edited_first_line_breaks_the_chain_at_the_second(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Check 4 compares every record with the one before it, from the second record on.
+
+    One byte of the genesis line changes; it stays canonical and schema-valid. Line 2's
+    `prev` still names the original bytes, so check 4 fails there, before check 5 gets to
+    the edited line's signature.
+    """
+    [src] = vector_files("positive/decision-approve")
+    lines = src.read_bytes().split(b"\n")
+    changed = lines[0].replace(b'"model_id":"test-model-1"', b'"model_id":"test-model-2"')
+    assert changed != lines[0]
+    edited = tmp_path / src.name
+    edited.write_bytes(b"\n".join([changed, *lines[1:]]))
+    code, report = run([edited], VECTORS / "keyring.json", capsys)
+    assert code == 2
+    assert report["first_failing_check"] == 4
+    assert report["failures"][0]["line"] == 2
+
+
+def test_a_new_key_whose_window_overlaps_the_rotation_fails_check_5(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The succession rule runs on real files, from the second record on.
+
+    The log is the rotation vector from its rotation record: seq 2 signed by gate-test-1,
+    then seq 3 signed by gate-test-2. Every signature verifies. Under the vector's keyring
+    the set passes; under one where gate-test-2's window starts at 2, not 3, each record is
+    still inside its key's window, and only the rule that a new key starts right after the
+    rotation refuses the second line.
+    """
+    [src] = vector_files("positive/rotation")
+    lines = src.read_bytes().split(b"\n")
+    tail = tmp_path / "test.0000000000000002.jsonl"
+    tail.write_bytes(b"\n".join(lines[2:]))
+    code, report = run([tail], keyring_for("positive/rotation"), capsys)
+    assert code == 4, report
+    assert report["failures"] == []
+    code, report = run([tail], overlapping_keyring(tmp_path), capsys)
+    assert code == 2, report
+    assert report["first_failing_check"] == 5
+    assert report["failures"][0]["line"] == 2
+    assert "does not start right after the rotation" in report["failures"][0]["message"]
+
+
+def test_every_vector_the_manifest_lists_is_on_disk_unchanged() -> None:
+    """A vector file that is deleted or edited, or a vector directory that is added, fails here.
+
+    The tests above take their cases from a directory listing, so a missing vector would
+    otherwise remove its own test and leave the suite green. `spec/vectors.sha256` is the
+    generator's list: every file it names must exist with that hash, and the vector
+    directories on disk must be the ones it names. Does not look at files the manifest does
+    not name (an editor's or the desktop's stray file is not a vector), and does not notice
+    a directory removed together with its manifest lines; the generator's own count does.
+    """
+    manifest = (VECTORS.parent / "vectors.sha256").read_text(encoding="ascii").splitlines()
+    listed = {name: digest for digest, name in (line.split("  ", 1) for line in manifest)}
+    assert len(listed) == len(manifest) > 0
+    for name, digest in listed.items():
+        path = VECTORS.parent / name
+        assert path.is_file(), name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
+    for kind in ("positive", "negative"):
+        on_disk = {p.name for p in (VECTORS / kind).iterdir() if p.is_dir()}
+        named = {n.split("/")[2] for n in listed if n.startswith(f"vectors/{kind}/")}
+        assert on_disk == named, kind
 
 
 def test_files_out_of_order_or_repeated_are_a_seq_failure(

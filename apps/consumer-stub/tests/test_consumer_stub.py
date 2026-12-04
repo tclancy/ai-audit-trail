@@ -61,7 +61,7 @@ def test_a_tampered_receipt_is_refused(gate: Gate, consumer: Consumer) -> None:
     line = gate.decide(GOOD.canonical_bytes())
     bad = tampered(line)
     assert bad != line and len(bad) == len(line)
-    with pytest.raises(GateError):
+    with pytest.raises(GateError, match="rule 2: signature does not verify"):
         consumer.act(bad, GOOD)
     assert consumer.actions == []
 

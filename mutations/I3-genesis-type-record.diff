@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/record.py b/packages/audittrail-log/src/audittrail/record.py
+index 52b2066..3834c6d 100644
+--- a/packages/audittrail-log/src/audittrail/record.py
++++ b/packages/audittrail-log/src/audittrail/record.py
+@@ -304,7 +304,7 @@ def _validate_decision_rules(record: Record) -> None:
+ 
+ def _validate_genesis_shape(record: Record) -> None:
+     """`seq == 0` is a `boot` with zero-hash `cart_hash` (SPEC §3.4, check 2). Ignores `prev`."""
+-    if record.seq == 0 and (record.type != "boot" or record.cart_hash != ZERO_HASH):
++    if record.seq == 0 and record.cart_hash != ZERO_HASH:
+         raise SchemaError("seq 0 must be a boot record with zero-hash cart_hash")
+ 
+ 

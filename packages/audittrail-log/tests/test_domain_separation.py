@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,18 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> SoftwareSigner:
     return SoftwareSigner("gate-test-1", seed("gate-test-1"))
 
 
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze the consumer's clock 30 s after the approve vector's `ts`, so rule 6 passes.
+
+    The vector's `ts` is fixed at 2026-10-10; against the real clock rule 6 refuses every
+    line, whatever its signature.
+    """
+    monkeypatch.setattr(
+        "audittrail.approved._now", lambda: datetime(2026, 10, 10, 0, 0, 31, tzinfo=UTC)
+    )
+
+
 def from_wire(line: bytes, keyring: Keyring) -> Approved:
     """`Approved.from_wire` with the decision-approve vector's binding values."""
     return Approved.from_wire(
@@ -113,7 +126,7 @@ def test_the_submission_is_gate_test_1_under_the_anchor_domain(gate: SoftwareSig
 
 
 def test_anchor_submission_signature_presented_as_a_record_signature_is_refused(
-    keyring: Keyring,
+    keyring: Keyring, clock: None
 ) -> None:
     """The anchor record and the approve decision, each carrying the submission's sig, fail.
 
@@ -128,7 +141,8 @@ def test_anchor_submission_signature_presented_as_a_record_signature_is_refused(
         keyring.check_record_signature(Record.from_line(line))
         with pytest.raises(KeyringError, match="does not verify"):
             keyring.check_record_signature(Record.from_line(with_sig(line, stolen)))
-    with pytest.raises(GateError):
+    assert from_wire(approve, keyring).line == approve
+    with pytest.raises(GateError, match="rule 2: signature does not verify"):
         from_wire(with_sig(approve, stolen), keyring)
 
 
@@ -136,7 +150,7 @@ def test_anchor_submission_signature_presented_as_a_record_signature_is_refused(
     "domain", [DOMAIN_ANCHOR, DOMAIN_ANCHOR_RECEIPT], ids=["anchor", "anchor-receipt"]
 )
 def test_a_record_body_signed_under_another_domain_is_refused(
-    gate: SoftwareSigner, keyring: Keyring, domain: bytes
+    gate: SoftwareSigner, keyring: Keyring, domain: bytes, clock: None
 ) -> None:
     """Same key, same bytes: only the record domain verifies; the other two are refused.
 
@@ -148,7 +162,8 @@ def test_a_record_body_signed_under_another_domain_is_refused(
     crossed = with_sig(approve, sig_field(gate.sign(domain, body)))
     with pytest.raises(KeyringError, match="does not verify"):
         keyring.check_record_signature(Record.from_line(crossed))
-    with pytest.raises(GateError):
+    assert from_wire(approve, keyring).line == approve
+    with pytest.raises(GateError, match="rule 2: signature does not verify"):
         from_wire(crossed, keyring)
 
 

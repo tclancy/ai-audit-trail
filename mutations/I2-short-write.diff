@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 545c44d..4652e31 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -442,8 +442,6 @@ def _write_line(fd: int, line: bytes) -> None:
+     """
+     data = line + b"\n"
+     written = os.write(fd, data)
+-    if written != len(data):
+-        raise OSError(f"short write: {written} of {len(data)} bytes")
+     os.fsync(fd)
+ 
+ 
