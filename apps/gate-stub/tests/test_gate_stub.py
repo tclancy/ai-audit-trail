@@ -408,6 +408,21 @@ def test_an_oracle_file_past_the_size_bound_is_unavailable(gate: Gate, tmp_path:
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
 
 
+def test_an_oracle_file_the_gate_may_not_read_is_unavailable(gate: Gate, tmp_path: Path) -> None:
+    """Permission denied is the oracle being down, like any other failed read."""
+    (tmp_path / "oracle.json").chmod(0o000)
+    if os.access(tmp_path / "oracle.json", os.R_OK):
+        pytest.skip("this user reads files regardless of mode")
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
+def test_an_oracle_path_that_loops_is_unavailable(gate: Gate, tmp_path: Path) -> None:
+    """A symlink to itself cannot be opened; that too is a logged reject."""
+    (tmp_path / "oracle.json").unlink()
+    (tmp_path / "oracle.json").symlink_to(tmp_path / "oracle.json")
+    assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
+
+
 def test_an_oracle_path_with_a_nul_byte_is_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
