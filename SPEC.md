@@ -79,7 +79,7 @@ One JSON object per line. **Strict**: no unknown fields, no duplicate keys, no f
 | `decision` | `approve \| reject` | |
 | `reason` | `R_[A-Z0-9_]{1,40}` | must exist in the reasons file at `reason_v` |
 | `reason_v` | int | reasons enum version |
-| `since_hb` | int | decision records written since the previous heartbeat (0 on non-heartbeats) |
+| `since_hb` | int | on a `heartbeat`, the `decision` records written since the most recent `heartbeat` or `boot` record, whichever is later; 0 on every other type (issue #49) |
 | `canary` | `pass \| fail \| not_run` | |
 | `kid` | `[a-z0-9-]{1,32}` | signing key id |
 | `prev` | `sha256:[0-9a-f]{64}` | hash of previous line's bytes; zero-hash only at `seq == 0` |
@@ -123,7 +123,7 @@ A signature under one domain never verifies under another (invariant I11).
 |---|---|---|---|---|---|---|
 | `boot` | `reject` | `not_consulted` | `R_BOOT` or `R_BOOT_TRUNCATED` | hash of the last verified line at boot; the zero-hash at genesis (`seq == 0`), where no line precedes it | sha256 of ASCII `heartbeat_s=<n>;anchor_max_s=<n>;anchor_every=<n>;truncated_bytes=<n>` | **only** record at which `boot` may change and `mono` may reset to 0 |
 | `decision` | as decided | as consulted | as decided | Candidate hash | compared value hash | the only type `Approved` accepts |
-| `heartbeat` | `reject` | `not_consulted` | `R_HEARTBEAT` | sha256(`audittrail-heartbeat`) | zero-hash | emitted from the request-serving loop, not a side thread; `since_hb` carries the count. Heartbeats are chain records so the head moves on the clock, not on traffic: a quiet night still produces distinct heads for each anchor, each anchor becomes a sink-timestamped proof that nothing else was written in that interval, and the verifier can tell "quiet" from "dead" or "redirected" |
+| `heartbeat` | `reject` | `not_consulted` | `R_HEARTBEAT` | sha256(`audittrail-heartbeat`) | zero-hash | emitted from the request-serving loop, not a side thread; `since_hb` carries the count, which starts again at 0 at every `boot` record (§3.1). Heartbeats are chain records so the head moves on the clock, not on traffic: a quiet night still produces distinct heads for each anchor, each anchor becomes a sink-timestamped proof that nothing else was written in that interval, and the verifier can tell "quiet" from "dead" or "redirected" |
 | `anchor` | `reject` | `not_consulted` | `R_ANCHOR` | the head hash submitted | sha256 of the sink's `AnchorReceipt` line | marks that a submission was made |
 | `rotation` | `reject` | `not_consulted` | `R_KEY_ROTATION` | sha256 of ASCII `new_kid=<kid>` | zero-hash | signed by the **old** key; the next record is signed by the new key |
 
@@ -227,6 +227,7 @@ Behavioral rules (each pinned in §7):
 - `Log` never writes a `ts` earlier than the head's. While the gate's wall clock is behind the head's `ts`, every write raises `LogUnavailable`; writes resume once the clock reaches it. `ts` is never clamped or otherwise adjusted: a record's `ts` is what the gate's clock said, and a refusal is the only response to a clock that stepped back (issue #48). Hosts should slew their clocks rather than step them.
 - `Log` asks its `Reasons` before signing any record, the `boot` record included: a `reason` not listed in the section the record names in `reason_v` raises `LogUnavailable` and nothing is signed or written. A gate whose reasons file does not list `R_BOOT` opens no log (issue #29).
 - Boot: `Log.__init__` discards a trailing line that lacks `\n` **and** fails strict parse, then verifies the last `N` lines (chain + signatures + schema, via the published `audittrail-verify` package at a pinned version, never a vendored copy), then writes a `boot` record (`R_BOOT_TRUNCATED` with the byte count if anything was discarded). It does not read the sink; fork detection is the external verifier's job.
+- `Log.heartbeat` writes one `heartbeat` record whenever it is called and raises `LogUnavailable` on any failure, as `Log.record` does. It does not decide when one is due and starts no thread: the gate's request-serving loop calls it once `heartbeat_s` has passed since the last `heartbeat` or `boot` record. The count it writes in `since_hb` is kept in memory, starts at 0 when the `Log` is opened, and moves only when a line is written; nothing is read back from disk to make it, so decisions written before a restart are never in it (issue #49).
 - `anchor_every` counts `decision` records only.
 - Rotation per §3.6; `fsync(dir)` after creating a file.
 - No function produces a `Receipt` from arbitrary bytes. Deserialization yields `Record`. Consumers use `Approved.from_wire`, which enforces §6.
@@ -409,6 +410,10 @@ Nesting depth and line length were silent in §3 and §5; the round-two adversar
 ## 14g. A vector for an unknown reason version (2026-12-05)
 
 §5 check 9 says a `reason_v` the reasons file has no section for is a failure, and §11 had a vector only for a code missing from its section. A second implementation that looked a code up in every section, or in the one section it had, passed every vector. Settled by a human on issue #63: one negative vector, a rejection with a listed code and `reason_v` 2. No existing vector changes. The wire-format version `v` stays 1.
+
+## 14h. What `since_hb` counts across a restart (2026-12-05)
+
+§3.1 said `since_hb` was the decisions "since the previous heartbeat" and did not say what a restart does to the count. Settled by a human on issue #49, option A: the count starts again at 0 at every `boot` record, so each process signs a count of its own writes and start-up reads nothing beyond the head. The decisions written between the last heartbeat and a crash are still in the chain. No vector changes: the committed `heartbeat` vector has no restart in it and reads the same under either option. The verifier does not check the count yet; that rule and its negative vector arrive with check 7.
 
 ## 15. Sources
 

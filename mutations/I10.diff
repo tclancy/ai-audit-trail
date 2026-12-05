@@ -1,13 +1,13 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 40be803..1016515 100644
+index e346f1f..b0692ae 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -61,7 +61,7 @@ class Gate:
+@@ -69,7 +69,7 @@ class Gate:
          Raises `LogUnavailable` instead of answering when the log refuses; never returns a
          line that is not on disk. Reads nothing from the body but its bytes.
          """
 -        return self._log.record(_decision(body, self._oracle_path)).line
 +        raise LogUnavailable("record() call deleted: the gate has no log")
  
- 
- def _regular_file_bytes(path: Path) -> bytes:
+     def heartbeat_if_due(self) -> None:
+         """Write one heartbeat if `HEARTBEAT_S` has passed since the last one, or since boot.

@@ -3,11 +3,19 @@
 
 Takes a cart over HTTP, consults the oracle, writes one decision record through
 `audittrail.Log`, and answers with the line it wrote. There is no answer that is not a
-logged line (I10): a log that refuses is a 503 with an empty body. The oracle is a file read
+logged line (I10): a log that refuses is a 503 with an empty body. The serving loop writes a
+heartbeat record every `HEARTBEAT_S` seconds, and a heartbeat the log refuses ends the loop
+and the process. The oracle is a file read
 on every request until the oracle stub arrives in M5; a file the gate cannot read strictly
 is the oracle being down, and every cart is then rejected. Development only: the signer is
 a `SoftwareSigner` from a seed drawn at start-up, and the matching keyring is written out
 for the consumer and the verifier; Vault and the `init` service replace both in M3.
+
+Not for an open network. The server limits neither the number of connections nor how long
+one may sit idle, so a peer that holds enough idle connections uses up the process's file
+descriptors; the next heartbeat then cannot open the log, and the gate exits. Nothing is
+forged or lost: the log on disk stays valid and the gate answers nothing more. A deployment
+puts a proxy with a connection limit and an idle timeout in front of a gate.
 """
 
 from __future__ import annotations
@@ -17,6 +25,7 @@ import hashlib
 import os
 import stat
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,6 +42,9 @@ ACTOR = "spiffe://skeleton.local/agent"
 """The caller identity the skeleton attributes requests to; a real gate reads it off the channel."""
 MODEL_ID = "stub-model"
 KID = "gate-dev-1"
+HEARTBEAT_S = 60
+"""Seconds after a heartbeat or boot at which the next heartbeat is due; the serving loop
+writes it on its first pass after that. Given to `Log`, so the boot record names it (SPEC §3.4)."""
 MAX_ORACLE_BYTES = 65536
 """An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
@@ -55,6 +67,7 @@ class Gate:
         """Hold the open log and where the oracle file is; `open_gate` is the normal way in."""
         self._log = log
         self._oracle_path = oracle_path
+        self._beat_at = _monotonic_s()
 
     def decide(self, body: bytes) -> bytes:
         """Log one decision for the request bytes and return the line written, without newline.
@@ -63,6 +76,24 @@ class Gate:
         line that is not on disk. Reads nothing from the body but its bytes.
         """
         return self._log.record(_decision(body, self._oracle_path)).line
+
+    def heartbeat_if_due(self) -> None:
+        """Write one heartbeat if `HEARTBEAT_S` has passed since the last one, or since boot.
+
+        Raises `LogUnavailable` when the log refuses, and the heartbeat is then still due.
+        Measures on the monotonic clock, so a wall clock that steps does not move the
+        cadence. Does not start a thread or a timer: the serving loop calls it on every pass.
+        """
+        now = _monotonic_s()
+        if now - self._beat_at < HEARTBEAT_S:
+            return
+        self._log.heartbeat()
+        self._beat_at = now
+
+
+def _monotonic_s() -> float:
+    """Return the monotonic clock in seconds. Not the wall clock; means nothing across boots."""
+    return time.monotonic()
 
 
 def _regular_file_bytes(path: Path) -> bytes:
@@ -202,6 +233,7 @@ def open_gate(
         template_hash=TEMPLATE_HASH,
         model_id=MODEL_ID,
         policy_hash=POLICY_HASH,
+        heartbeat_s=HEARTBEAT_S,
     )
     write_dev_keyring(keyring_path, KID, seed, log_id)
     return Gate(log, Path(oracle_path))
@@ -214,6 +246,16 @@ class _Server(ThreadingHTTPServer):
         """Bind `address` for `_Handler` and keep `gate` for it."""
         super().__init__(address, _Handler)
         self.gate = gate
+
+    def service_actions(self) -> None:
+        """Write the heartbeat if one is due. `serve_forever` calls this on every pass.
+
+        It runs in the thread that runs `serve_forever`, at least once per poll interval
+        whether or not a request came in. Catches nothing: a `LogUnavailable` leaves
+        `serve_forever`, and a gate that cannot write its heartbeat serves nothing more.
+        Does not call the base class: its `service_actions` does nothing.
+        """
+        self.gate.heartbeat_if_due()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -267,11 +309,13 @@ def serve(gate: Gate, port: int) -> _Server:
 
 
 def main() -> int:
-    """Run the gate and serve until killed.
+    """Run the gate and serve until killed, or until a heartbeat cannot be written.
 
     Reads GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and GATE_PORT.
 
-    A missing variable is a `KeyError` and no gate. Does not daemonize or write a pid file.
+    A missing variable is a `KeyError` and no gate. A heartbeat the log refuses is a
+    `LogUnavailable` out of `serve_forever`, which this does not catch: the process ends with
+    a traceback and a non-zero status. Does not daemonize or write a pid file.
     """
     env = os.environ
     gate = open_gate(

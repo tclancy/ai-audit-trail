@@ -10,9 +10,11 @@ import hashlib
 import http.client
 import os
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import gate_stub
 import pytest
 from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
@@ -21,7 +23,15 @@ from audittrail.record import ZERO_HASH, Record, canonical_bytes
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
 from audittrail_verify.reasons import load_reasons
-from gate_stub import APP, MAX_BODY_BYTES, MAX_ORACLE_BYTES, Gate, open_gate, serve
+from gate_stub import (
+    APP,
+    HEARTBEAT_S,
+    MAX_BODY_BYTES,
+    MAX_ORACLE_BYTES,
+    Gate,
+    open_gate,
+    serve,
+)
 
 ORACLE_FILE = b'{"acct-1":100}\n'
 REASONS = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
@@ -38,9 +48,35 @@ def sha256(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+REAL_MONOTONIC_S = gate_stub._monotonic_s
+"""The stub's own clock function, kept before any test replaces it."""
+
+BOOT_S = 1000.0
+"""What the stub's monotonic clock reads when a test's gate boots."""
+
+
+class Clock:
+    """The stub's monotonic clock under a test's control. `s` is what it reads, in seconds."""
+
+    def __init__(self) -> None:
+        """Start at `BOOT_S`."""
+        self.s = BOOT_S
+
+
 @pytest.fixture
-def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
-    """A gate with its log under tmp_path/log and its keyring at tmp_path/keyring.json."""
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Replace the stub's monotonic clock. Does not touch the wall clock or the log's clocks."""
+    held = Clock()
+    monkeypatch.setattr(gate_stub, "_monotonic_s", lambda: held.s)
+    return held
+
+
+@pytest.fixture
+def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Gate:
+    """A gate with its log under tmp_path/log and its keyring at tmp_path/keyring.json.
+
+    It boots with the stub's clock reading `BOOT_S`.
+    """
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     (tmp_path / "oracle.json").write_bytes(ORACLE_FILE)
@@ -458,3 +494,179 @@ def test_a_fifo_with_a_valid_table_waiting_in_it_is_still_unavailable(
         assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
     finally:
         os.close(writer)
+
+
+# --- heartbeats ------------------------------------------------------------------
+
+
+def types_logged(tmp_path: Path) -> list[str]:
+    """The `type` of every record in the gate's one log file, in order."""
+    [log] = sorted((tmp_path / "log").glob("*.jsonl"))
+    return [Record.from_line(line).type for line in log.read_bytes().splitlines()]
+
+
+def test_the_stub_times_heartbeats_on_the_monotonic_clock() -> None:
+    """The function the tests replace is `time.monotonic`, not the wall clock."""
+    assert abs(REAL_MONOTONIC_S() - time.monotonic()) < 1.0
+    assert abs(REAL_MONOTONIC_S() - time.time()) > 1.0
+
+
+def test_the_serving_loop_writes_a_heartbeat_when_the_cadence_has_passed_and_not_before(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """`service_actions` is what `serve_forever` calls on every pass. A millisecond short of
+    `HEARTBEAT_S` after boot it writes nothing; at `HEARTBEAT_S` it writes one heartbeat; a
+    second pass at the same instant writes nothing; the next is due `HEARTBEAT_S` after the
+    first, not after boot."""
+    httpd = serve(gate, 0)
+    try:
+        clock.s = BOOT_S + HEARTBEAT_S - 0.001
+        httpd.service_actions()
+        assert types_logged(tmp_path) == ["boot"]
+        clock.s = BOOT_S + HEARTBEAT_S
+        httpd.service_actions()
+        assert types_logged(tmp_path) == ["boot", "heartbeat"]
+        httpd.service_actions()
+        clock.s = BOOT_S + 2 * HEARTBEAT_S - 0.001
+        httpd.service_actions()
+        assert types_logged(tmp_path) == ["boot", "heartbeat"]
+        clock.s = BOOT_S + 2 * HEARTBEAT_S
+        httpd.service_actions()
+        assert types_logged(tmp_path) == ["boot", "heartbeat", "heartbeat"]
+    finally:
+        httpd.server_close()
+
+
+def test_a_decision_does_not_put_the_next_heartbeat_off(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """The cadence runs from the last heartbeat or boot, not from the last record: a gate
+    that decides a cart every second still writes its heartbeat at `HEARTBEAT_S`."""
+    httpd = serve(gate, 0)
+    try:
+        for second in range(1, HEARTBEAT_S):
+            clock.s = BOOT_S + second
+            gate.decide(cart("acct-1", 100))
+            httpd.service_actions()
+        assert set(types_logged(tmp_path)[1:]) == {"decision"}
+        clock.s = BOOT_S + HEARTBEAT_S
+        httpd.service_actions()
+        assert types_logged(tmp_path)[-1] == "heartbeat"
+    finally:
+        httpd.server_close()
+
+
+def test_the_cadence_the_stub_keeps_is_the_one_its_boot_record_names(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """The boot record's `oracle_ref` hashes the cadence the log was opened with (SPEC §3.4);
+    a verifier reads `heartbeat_s` from there, so the stub's constant must be that value.
+
+    Does not show the constant is passed to `Log`: while it equals `Log`'s own default, a
+    stub that passed nothing would write the same boot record."""
+    [log] = sorted((tmp_path / "log").glob("*.jsonl"))
+    boot = Record.from_line(log.read_bytes().splitlines()[0])
+    config = f"heartbeat_s={HEARTBEAT_S};anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
+    assert boot.oracle_ref == sha256(config.encode("ascii"))
+
+
+def test_a_heartbeat_carries_the_decisions_since_the_last_and_the_verifier_accepts_the_log(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """Two decisions, a heartbeat, one decision, a heartbeat: `since_hb` 2 then 1, and the
+    verifier finds no failing check in the six records."""
+    httpd = serve(gate, 0)
+    try:
+        gate.decide(cart("acct-1", 100))
+        gate.decide(cart("acct-1", 5))
+        clock.s = BOOT_S + HEARTBEAT_S
+        httpd.service_actions()
+        gate.decide(b"junk")
+        clock.s = BOOT_S + 2 * HEARTBEAT_S
+        httpd.service_actions()
+    finally:
+        httpd.server_close()
+    [log] = sorted((tmp_path / "log").glob("*.jsonl"))
+    records = [Record.from_line(line) for line in log.read_bytes().splitlines()]
+    assert [(r.type, r.since_hb) for r in records] == [
+        ("boot", 0),
+        ("decision", 0),
+        ("decision", 0),
+        ("heartbeat", 2),
+        ("decision", 0),
+        ("heartbeat", 1),
+    ]
+    report = verify([log], load_keyring(tmp_path / "keyring.json"), load_reasons(REASONS))
+    assert report["first_failing_check"] is None
+    assert report["records"] == 6
+
+
+def test_serve_forever_itself_writes_the_heartbeat(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """The real loop, not a direct call: with the cadence passed, one request is served and
+    the loop is shut down. `serve_forever` runs `service_actions` on the pass that served the
+    request and before it can see the shutdown, so the heartbeat is on disk by then."""
+    clock.s = BOOT_S + HEARTBEAT_S
+    httpd = serve(gate, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+    try:
+        conn.request("GET", "/health")
+        assert conn.getresponse().status == 200
+    finally:
+        conn.close()
+        httpd.shutdown()
+        httpd.server_close()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert types_logged(tmp_path) == ["boot", "heartbeat"]
+
+
+def refuse_heartbeat() -> None:
+    """Stand in for `Log.heartbeat` and refuse."""
+    raise LogUnavailable("planted")
+
+
+def test_a_heartbeat_the_log_refuses_ends_the_serving_loop(
+    gate: Gate, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate that cannot write its heartbeat stops serving: `serve_forever` raises the
+    `LogUnavailable` and returns nothing. It does not go on answering requests."""
+    monkeypatch.setattr(gate._log, "heartbeat", refuse_heartbeat)
+    clock.s = BOOT_S + HEARTBEAT_S
+    httpd = serve(gate, 0)
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        """Serve until the loop ends; keep what ended it."""
+        try:
+            httpd.serve_forever(poll_interval=0.01)
+        except LogUnavailable as e:
+            raised.append(e)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=5)
+    try:
+        assert not thread.is_alive()
+        assert [str(e) for e in raised] == ["planted"]
+        assert types_logged(tmp_path) == ["boot"]
+    finally:
+        httpd.server_close()
+
+
+def test_a_refused_heartbeat_is_still_due(
+    gate: Gate, tmp_path: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal does not count as a heartbeat written: asked again at the same instant with
+    a log that accepts, the gate writes it."""
+    clock.s = BOOT_S + HEARTBEAT_S
+    with monkeypatch.context() as planted:
+        planted.setattr(gate._log, "heartbeat", refuse_heartbeat)
+        with pytest.raises(LogUnavailable):
+            gate.heartbeat_if_due()
+    assert types_logged(tmp_path) == ["boot"]
+    gate.heartbeat_if_due()
+    assert types_logged(tmp_path) == ["boot", "heartbeat"]

@@ -1,0 +1,12 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index e346f1f..aa41b96 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -249,7 +249,6 @@ class _Server(ThreadingHTTPServer):
+         `serve_forever`, and a gate that cannot write its heartbeat serves nothing more.
+         Does not call the base class: its `service_actions` does nothing.
+         """
+-        self.gate.heartbeat_if_due()
+ 
+ 
+ class _Handler(BaseHTTPRequestHandler):

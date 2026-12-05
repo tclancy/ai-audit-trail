@@ -967,7 +967,7 @@ BUILD_FAILURES = [
 
 
 @pytest.mark.parametrize("make_error", BUILD_FAILURES)
-@pytest.mark.parametrize("path", ["genesis", "boot", "append"])
+@pytest.mark.parametrize("path", ["genesis", "boot", "append", "heartbeat"])
 def test_every_write_path_converts_the_same_build_failures(
     tmp_path: Path,
     signer: SoftwareSigner,
@@ -978,9 +978,10 @@ def test_every_write_path_converts_the_same_build_failures(
     """Each failure raised while building a line is LogUnavailable on every path, nothing written.
 
     `genesis` opens an empty directory, `boot` reopens an existing log (boot through
-    `_append`), `append` calls `record()`. The failure is planted in `_ts_now`, the first
-    call inside `_signed_line`, which all three share. The planted exception in the cause
-    chain proves it was this plant, not some other failure, that became LogUnavailable.
+    `_append`), `append` calls `record()`, `heartbeat` calls `heartbeat()`. The failure is
+    planted in `_ts_now`, the first call inside `_signed_line`, which all four share. The
+    planted exception in the cause chain proves it was this plant, not some other failure,
+    that became LogUnavailable.
     """
     import audittrail.log as log_module
 
@@ -996,6 +997,8 @@ def test_every_write_path_converts_the_same_build_failures(
     with pytest.raises(LogUnavailable) as caught:
         if log is not None and path == "append":
             log.record(approve())
+        elif log is not None and path == "heartbeat":
+            log.heartbeat()
         else:
             open_log(tmp_path, signer)
     assert planted in causes_of(caught.value)
@@ -1207,3 +1210,211 @@ def test_a_short_write_is_log_unavailable_at_genesis_and_at_record(
             log.record(approve())
     with pytest.raises(LogUnavailable, match="last line is not newline-terminated"):
         log.record(approve())
+
+
+# --- heartbeats ------------------------------------------------------------------
+
+HEARTBEAT_CART_HASH = "sha256:" + hashlib.sha256(b"audittrail-heartbeat").hexdigest()
+"""SPEC §3.4, written out here so the module's constant cannot define what is checked."""
+
+SET_PER_WRITE = {"seq", "boot", "ts", "mono", "request_id", "prev", "sig"}
+"""Fields a writer draws or computes for each line; two honest writers differ in all of them."""
+
+
+def records_of(log_dir: Path) -> list[Record]:
+    """Every record in the directory, strictly parsed, in order."""
+    return [Record.from_line(line) for line in lines_of(log_dir)]
+
+
+def counts_owed(records: list[Record]) -> list[int]:
+    """What each heartbeat in `records` must carry: decisions since the last heartbeat or boot.
+
+    Counts from the records alone, as a verifier would. Does not look at `since_hb`.
+    """
+    owed: list[int] = []
+    count = 0
+    for record in records:
+        if record.type == "decision":
+            count += 1
+        elif record.type == "heartbeat":
+            owed.append(count)
+            count = 0
+        elif record.type == "boot":
+            count = 0
+    return owed
+
+
+def counts_carried(records: list[Record]) -> list[int]:
+    """The `since_hb` of each heartbeat in `records`, in order."""
+    return [r.since_hb for r in records if r.type == "heartbeat"]
+
+
+def test_heartbeat_appends_a_chained_signed_heartbeat_and_returns_its_receipt(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """After a boot and one decision: seq 2, prev is the decision's hash, the SPEC §3.4 values."""
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    receipt = log.heartbeat()
+    boot_line, decision_line, line = lines_of(tmp_path)
+    assert receipt.line == line
+    record = receipt.entry
+    assert record == Record.from_line(line)
+    assert (record.type, record.seq, record.since_hb) == ("heartbeat", 2, 1)
+    assert record.prev == "sha256:" + hashlib.sha256(decision_line).hexdigest()
+    assert (record.reason, record.cart_hash, record.oracle_ref, record.input_ref) == (
+        "R_HEARTBEAT",
+        HEARTBEAT_CART_HASH,
+        ZERO_HASH,
+        ZERO_HASH,
+    )
+    assert (record.actor, record.app, record.decision, record.oracle, record.canary) == (
+        GATE,
+        "gate",
+        "reject",
+        "not_consulted",
+        "not_run",
+    )
+    assert record.boot == Record.from_line(boot_line).boot
+    assert_signed(record)
+
+
+def test_a_heartbeat_matches_the_committed_heartbeat_vector_field_for_field(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Boot, one decision, heartbeat is the vector's own sequence: every field the writer
+    does not draw per line is equal to the vector's, `since_hb` included."""
+    [vector] = sorted((SPEC / "vectors" / "positive" / "heartbeat").glob("*.jsonl"))
+    expected = [Record.from_line(line) for line in vector.read_bytes().splitlines()]
+    assert [r.type for r in expected] == ["boot", "decision", "heartbeat"]
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    written = dataclasses.asdict(log.heartbeat().entry)
+    wanted = dataclasses.asdict(expected[2])
+    assert set(written) == set(wanted)
+    for name in set(wanted) - SET_PER_WRITE:
+        assert written[name] == wanted[name], name
+
+
+def test_since_hb_counts_decisions_since_the_last_heartbeat_and_then_starts_again(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Three decisions then a heartbeat is 3; two more is 2; a heartbeat straight after is 0.
+
+    Every record that is not a heartbeat carries 0, whatever the count stands at.
+    """
+    log = open_log(tmp_path, signer)
+    carried = []
+    for decisions in (3, 2, 0):
+        for _ in range(decisions):
+            assert log.record(approve()).entry.since_hb == 0
+        carried.append(log.heartbeat().entry.since_hb)
+    assert carried == [3, 2, 0]
+    records = records_of(tmp_path)
+    assert counts_carried(records) == counts_owed(records) == [3, 2, 0]
+    assert all(r.since_hb == 0 for r in records if r.type != "heartbeat")
+
+
+def test_the_count_starts_at_zero_on_every_boot(tmp_path: Path, signer: SoftwareSigner) -> None:
+    """Issue #49, option A: decisions written before a restart are not in the next heartbeat.
+
+    Two decisions, a restart, one decision, a heartbeat: 1 and not 3. A restart and a
+    heartbeat with nothing between: 0. Nothing is read back from disk to make the count.
+    """
+    open_log(tmp_path, signer).record(approve())
+    second = open_log(tmp_path, signer)
+    second.record(approve())
+    second.record(approve())
+    third = open_log(tmp_path, signer)
+    third.record(approve())
+    assert third.heartbeat().entry.since_hb == 1
+    assert open_log(tmp_path, signer).heartbeat().entry.since_hb == 0
+    records = records_of(tmp_path)
+    assert [r.type for r in records].count("boot") == 4
+    assert counts_carried(records) == counts_owed(records) == [1, 0]
+
+
+def test_a_refused_decision_is_not_counted_and_a_refused_heartbeat_keeps_the_count(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count is of decisions on disk. A decision the log refused adds nothing, and a
+    heartbeat the log refused takes nothing away: the next one that is written carries it."""
+    import audittrail.log as log_module
+
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    log.record(approve())
+    head_ts = records_of(tmp_path)[-1].ts
+    real_now = log_module._ts_now
+    monkeypatch.setattr(log_module, "_ts_now", lambda: _ms_from(head_ts, -1))
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    with pytest.raises(LogUnavailable):
+        log.heartbeat()
+    assert len(lines_of(tmp_path)) == 3
+    monkeypatch.setattr(log_module, "_ts_now", real_now)
+    assert log.heartbeat().entry.since_hb == 2
+    assert log.heartbeat().entry.since_hb == 0
+
+
+def test_heartbeat_refuses_when_the_disk_head_moved_behind_it(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Another writer makes this Log's head stale; heartbeat() raises and writes nothing,
+    as record() does. A heartbeat does not adopt whatever head it finds."""
+    stale = open_log(tmp_path, signer)
+    open_log(tmp_path, signer)  # second boot moves the head
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
+        stale.heartbeat()
+    assert lines_of(tmp_path) == before
+
+
+def test_a_heartbeat_under_a_reasons_file_without_its_reason_is_refused(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The reasons file is asked for a heartbeat as for any record (issue #29): without
+    `R_HEARTBEAT` in it the heartbeat is `LogUnavailable` and nothing is written, while a
+    decision whose reason is listed still is. Does not show the log refuses to open: it opens."""
+    log = log_with(tmp_path, signer, b"[v=1]\nR_BOOT\nR_ORACLE_MATCH\n")
+    log.record(approve())
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not in the reasons file"):
+        log.heartbeat()
+    assert lines_of(tmp_path) == before
+    assert log.record(approve()).entry.seq == 2
+
+
+def test_heartbeats_among_threads_of_decisions_each_carry_what_the_chain_shows(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """4 threads x 25 decisions with 10 heartbeats written among them: every heartbeat's
+    `since_hb` is the number of decisions the file holds between it and the one before, and
+    with a last heartbeat after the threads finish the counts add up to all 100."""
+    log = open_log(tmp_path, signer)
+    failures: list[BaseException] = []
+
+    def work() -> None:
+        """Write 25 decisions; collect any exception instead of dying silently in the thread."""
+        try:
+            for _ in range(25):
+                log.record(approve())
+        except BaseException as e:  # noqa: BLE001 - collected and re-raised below
+            failures.append(e)
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for _ in range(10):
+        log.heartbeat()
+    for t in threads:
+        t.join()
+    assert not failures
+    log.heartbeat()
+    records = records_of(tmp_path)
+    assert len(records) == 1 + 100 + 11
+    assert counts_carried(records) == counts_owed(records)
+    assert sum(counts_carried(records)) == 100
+    lines = lines_of(tmp_path)
+    for i in range(1, len(lines)):
+        assert records[i].prev == "sha256:" + hashlib.sha256(lines[i - 1]).hexdigest()

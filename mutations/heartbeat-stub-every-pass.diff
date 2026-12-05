@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index e346f1f..5c9f8d2 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -79,8 +79,6 @@ class Gate:
+         cadence. Does not start a thread or a timer: the serving loop calls it on every pass.
+         """
+         now = _monotonic_s()
+-        if now - self._beat_at < HEARTBEAT_S:
+-            return
+         self._log.heartbeat()
+         self._beat_at = now
+ 
