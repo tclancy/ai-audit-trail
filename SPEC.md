@@ -43,7 +43,7 @@ ai-audit-trail is a small toolkit for systems that let an LLM-driven component *
 |---|---|
 | **Gate** | The one component permitted to write a given log and issue receipts for it. v0.1: a stub used by the test kit. v0.2: the ref. |
 | **Record** | One log line. Types: `boot`, `decision`, `heartbeat`, `anchor`, `rotation`. |
-| **Receipt** | The bytes of a `decision` record, returned to the caller. Proves *signing*. Inclusion is proved by reconciliation (§6). |
+| **Receipt** | The bytes of one record a `Log` wrote, returned to the caller: a `decision` from `Log.record`, or one of the gate's own records from `Log.heartbeat`, `Log.anchor` or `Log.rotate_key` (issue #70). Proves *signing*. Inclusion is proved by reconciliation (§6). Only a `decision` can be acted on (§6 rule 1). |
 | **Consumer** | Anything that acts on a receipt. Consumers verify, bind, deduplicate, and keep their own action log. They never mint. |
 | **Verifier** | A process holding public keys only. Runs in CI, at gate boot (chain + signatures only), on a laptop. |
 | **Reconciler** | Part of the verifier package. Diffs consumer action logs against the gate log. |
@@ -201,7 +201,7 @@ class Log:
 
 class DecisionFields:   # dataclass; every str is enum- or regex-validated at construction (I8)
 
-class Receipt:          # @final; __slots__; unpicklable; bytes of one decision line
+class Receipt:          # @final; __slots__; unpicklable; bytes of one line this Log wrote
     line: bytes
     entry: Record
     def verify(self, keyring: Keyring) -> bool
@@ -225,7 +225,7 @@ Behavioral rules (each pinned in §7):
 - `Log.record` takes a file lock, reads the last complete line **from disk**, computes `prev`, writes the line, `fsync(fd)`, releases. If the in-memory head and disk head disagree → raise. On an empty current file while an earlier file for this `log_id` exists → raise (never re-genesis).
 - `Log.record` raises `LogUnavailable` on any failure and never returns a partial result. It also raises if more than `anchor_max_s` has elapsed since the last successful anchor (§12.1).
 - `Log` never writes a `ts` earlier than the head's. While the gate's wall clock is behind the head's `ts`, every write raises `LogUnavailable`; writes resume once the clock reaches it. `ts` is never clamped or otherwise adjusted: a record's `ts` is what the gate's clock said, and a refusal is the only response to a clock that stepped back (issue #48). Hosts should slew their clocks rather than step them.
-- `Log` asks its `Reasons` before signing any record, the `boot` record included: a `reason` not listed in the section the record names in `reason_v` raises `LogUnavailable` and nothing is signed or written. A gate whose reasons file does not list `R_BOOT` opens no log (issue #29).
+- `Log` asks its `Reasons` before signing any record, the `boot` record included: a `reason` not listed in the section the record names in `reason_v` raises `LogUnavailable` and nothing is signed or written. `Log.__init__` asks first, before it reads or writes anything, for the five type-reserved reasons (`R_BOOT`, `R_BOOT_TRUNCATED`, `R_HEARTBEAT`, `R_ANCHOR`, `R_KEY_ROTATION`) at the version it writes, and raises `LogUnavailable` unless every one is listed. These are the reasons of the records a `Log` writes without being given one, so a gate whose reasons file lacks any of them opens no log, where it would otherwise open one and stop at its first heartbeat, anchor or rotation (issues #29, #71).
 - Boot: `Log.__init__` discards a trailing line that lacks `\n` **and** fails strict parse, then verifies the last `N` lines (chain + signatures + schema, via the published `audittrail-verify` package at a pinned version, never a vendored copy), then writes a `boot` record (`R_BOOT_TRUNCATED` with the byte count if anything was discarded). It does not read the sink; fork detection is the external verifier's job.
 - `Log.heartbeat` writes one `heartbeat` record whenever it is called and raises `LogUnavailable` on any failure, as `Log.record` does. It does not decide when one is due and starts no thread: the gate's request-serving loop calls it once `heartbeat_s` has passed since the last `heartbeat` or `boot` record. The count it writes in `since_hb` is kept in memory, starts at 0 when the `Log` is opened, and moves only when a line is written; nothing is read back from disk to make it, so decisions written before a restart are never in it (issue #49).
 - `anchor_every` counts `decision` records only.
@@ -414,6 +414,10 @@ Nesting depth and line length were silent in §3 and §5; the round-two adversar
 ## 14h. What `since_hb` counts across a restart (2026-12-05)
 
 §3.1 said `since_hb` was the decisions "since the previous heartbeat" and did not say what a restart does to the count. Settled by a human on issue #49, option A: the count starts again at 0 at every `boot` record, so each process signs a count of its own writes and start-up reads nothing beyond the head. The decisions written between the last heartbeat and a crash are still in the chain. No vector changes: the committed `heartbeat` vector has no restart in it and reads the same under either option. The verifier does not check the count yet; that rule and its negative vector arrive with check 7.
+
+## 14i. Receipts for the gate's own records; the reasons a `Log` needs at open (2026-12-06)
+
+Two gaps surfaced by writing heartbeats, both settled by a human. Issue #70: §2 and §4 called a `Receipt` the bytes of a decision line while §4 has `heartbeat`, `anchor` and `rotate_key` return one; a `Receipt` is now the bytes of any one record the `Log` wrote, and §6 rule 1 is what keeps a record that is not a decision from being acted on. Issue #71: a reasons file that listed `R_BOOT` and not `R_HEARTBEAT` opened a log that ended at its first heartbeat; `Log.__init__` now refuses to open unless all five type-reserved reasons are listed. No vector changes. The wire-format version `v` stays 1.
 
 ## 15. Sources
 

@@ -147,7 +147,7 @@ _FIXED_BY_TYPE: dict[str, dict[str, str | int]] = {
 
 _BOOT_REASONS = frozenset({"R_BOOT", "R_BOOT_TRUNCATED"})
 
-_TYPE_RESERVED_REASONS = _BOOT_REASONS | frozenset({"R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"})
+TYPE_RESERVED_REASONS = _BOOT_REASONS | frozenset({"R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"})
 """SPEC §3.4: the reasons that belong to one non-decision type. A decision never carries one."""
 
 
@@ -292,7 +292,7 @@ def _validate_decision_rules(record: Record) -> None:
     """
     if record.type != "decision":
         return
-    if record.reason in _TYPE_RESERVED_REASONS:
+    if record.reason in TYPE_RESERVED_REASONS:
         raise SchemaError("reason: a decision record cannot carry another type's reason")
     if record.decision != "approve":
         return
