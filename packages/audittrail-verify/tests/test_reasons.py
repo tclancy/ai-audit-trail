@@ -165,7 +165,7 @@ def test_check_9_reads_the_section_the_record_names() -> None:
     assert _check_9_reasons(lines_for(moved), moved, two) is None
 
 
-@pytest.mark.parametrize("version", [10, 11, 12, 21, 100])
+@pytest.mark.parametrize("version", [11, 21, 100, 101, 1001, 2**53 - 1])
 def test_check_9_reads_a_version_as_the_whole_number(version: int) -> None:
     """A `reason_v` that begins or ends with a listed version's digits has no section.
 
