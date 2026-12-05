@@ -79,11 +79,16 @@ agent() {
   wait "$consumer" || { echo 'scene 3: the consumer did not exit cleanly' >&2; exit 1; }
 }
 
-# verdict EXPECTED: run the verifier over the log; stop unless it exits EXPECTED.
-verdict() {
+# verify_log: run the verifier over the log; its exit lands in $rc and its report in $report.
+# Stops for nothing: the caller says what it expected, once the log is as it should be.
+verify_log() {
   rc=0
   report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt "$LOG") || rc=$?
   printf 'verifier exit %s: %s\n' "$rc" "$report"
+}
+
+# expect_exit EXPECTED: stop unless the last verify_log exited EXPECTED.
+expect_exit() {
   [ "$rc" -eq "$1" ] || { printf 'scene 4: expected exit %s\n' "$1" >&2; exit 1; }
 }
 
@@ -107,18 +112,22 @@ with open(path, "r+b") as f:
 print(data.count(b"\n", 0, at) + 1)' "$LOG" "$1" "$2"
 }
 
+# The byte is put back before anything is checked, so a scene that finds an outcome it did
+# not expect still leaves the log as the gate wrote it. The chain breaks on the line after
+# the changed one, so the scene needs a record after the first decision; scene 2's is there.
 disk() {
   say "Scene 4: one byte changed in the first decision in the log"
   line=$(flip '"app":"skeleton-app"' '"app":"skeleton-apq"')
   printf 'changed line %s\n' "$line"
-  verdict 2
-  want 4 "$report" '"check": 4'
-  want 4 "$report" "\"line\": $((line + 1))"
-  printf 'the chain breaks at line %s: its prev is no longer the hash of line %s\n' "$((line + 1))" "$line"
-  restored=$(flip '"app":"skeleton-apq"' '"app":"skeleton-app"')
-  [ "$restored" -eq "$line" ] || { echo 'scene 4: restored a different line' >&2; exit 1; }
+  verify_log
+  flip '"app":"skeleton-apq"' '"app":"skeleton-app"' >/dev/null
   printf 'byte restored\n'
-  verdict 4
+  expect_exit 2
+  want 4 "$report" '"check": 4,'
+  want 4 "$report" "\"line\": $((line + 1)),"
+  printf 'the chain broke at line %s: its prev was no longer the hash of line %s\n' "$((line + 1))" "$line"
+  verify_log
+  expect_exit 4
   want 4 "$report" '"first_failing_check": null'
   want 4 "$report" '"not_implemented": [7, 8, 10]'
 }

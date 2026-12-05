@@ -4,11 +4,14 @@
 # only when the report says no check failed, the prefix is verified (the log starts at
 # seq 0) and the log holds one boot record, the scenario's one decision, and nothing else
 # but heartbeats: the gate writes one every 60 seconds, however long this run takes. Any
-# other exit, or any other report, fails. The record types are counted from the log the
-# verifier has just read; a line is canonical, so its type appears as these exact bytes.
+# other exit, or any other report, fails. The gate is still running, so the log is copied
+# once and both the verifier and the counts read the copy: a heartbeat written meanwhile is
+# in both or in neither. A line is canonical, so its type appears as these exact bytes.
 # This script relaxes no check of the verifier's.
 set -u
-LOG=/log/skeleton.0000000000000000.jsonl
+mkdir /tmp/snapshot || exit 1
+LOG=/tmp/snapshot/skeleton.0000000000000000.jsonl
+cp /log/skeleton.0000000000000000.jsonl "$LOG" || exit 1
 report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt "$LOG")
 rc=$?
 printf '%s\n' "$report"
