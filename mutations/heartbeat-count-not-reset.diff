@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index de91f59..efee39e 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -368,8 +368,6 @@ def _since_hb_after(record_type: str, count: int) -> int:
+     """
+     if record_type == "decision":
+         return count + 1
+-    if record_type == "heartbeat":
+-        return 0
+     return count
+ 
+ 

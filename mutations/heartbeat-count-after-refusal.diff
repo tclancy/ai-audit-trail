@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index de91f59..2c467e4 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -295,6 +295,7 @@ class Log:
+                     specific = {**specific, "cart_hash": self._head_hash}
+                 if record_type == "heartbeat":
+                     specific = {**specific, "since_hb": self._since_hb}
++                self._since_hb = _since_hb_after(record_type, self._since_hb)
+                 line = self._signed_line(
+                     record_type, specific, seq=head.seq + 1, prev=self._head_hash
+                 )

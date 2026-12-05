@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 545c44d..c9dde25 100644
+index de91f59..fcd7cb1 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -191,8 +191,6 @@ class Log:
+@@ -193,8 +193,6 @@ class Log:
          this writer last wrote and a `reason` the reasons file does not list at `REASON_V`
          (issue #29). Does not retry and does not return anything partial.
          """
@@ -10,4 +10,4 @@ index 545c44d..c9dde25 100644
 -            raise SchemaError("fields: not a DecisionFields")
          return self._append("decision", dataclasses.asdict(fields))
  
-     def _write_boot(self) -> None:
+     def heartbeat(self) -> Receipt:

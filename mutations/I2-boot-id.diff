@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 399e9eb..77533f3 100644
+index de91f59..403a16a 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -169,10 +169,7 @@ class Log:
+@@ -177,10 +177,7 @@ class Log:
          self._boot_config_hash = _sha256_of(config.encode("ascii"))
          self._lock = threading.Lock()
          self._mono_base = time.monotonic_ns()
@@ -13,4 +13,4 @@ index 399e9eb..77533f3 100644
 +        self._boot = _ulid()
          self._head: Record | None = None
          self._head_hash = ZERO_HASH
-         self._write_boot()
+         self._since_hb = 0

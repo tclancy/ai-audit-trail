@@ -1,0 +1,12 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 2705ab1..43f1416 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -247,7 +247,6 @@ class _Server(ThreadingHTTPServer):
+         whether or not a request came in. Catches nothing: a `LogUnavailable` leaves
+         `serve_forever`, and a gate that cannot write its heartbeat serves nothing more.
+         """
+-        self.gate.heartbeat_if_due()
+ 
+ 
+ class _Handler(BaseHTTPRequestHandler):
