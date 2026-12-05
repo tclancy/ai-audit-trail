@@ -76,8 +76,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 29 {
-		t.Fatalf("want 29 negative vectors, got %d", len(dirs))
+	if len(dirs) != 30 {
+		t.Fatalf("want 30 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -119,6 +119,32 @@ func TestDecisionRuleVectorsBreakOneRuleEach(t *testing.T) {
 		if reasons[c.reason] != c.listed {
 			t.Errorf("%s: reason %s listed in reasons.txt = %v, want %v", c.name, c.reason, reasons[c.reason], c.listed)
 		}
+	}
+}
+
+// TestUnknownReasonVersionVectorBreaksOnlyTheVersion pins what the
+// unknown-reason-version vector carries: a rejection whose code is listed in
+// section 1, naming version 2, which spec/reasons.txt has no section for. If
+// the file ever gains a section 2 this fails, and the vector needs a new
+// version to name (issue #63).
+func TestUnknownReasonVersionVectorBreaksOnlyTheVersion(t *testing.T) {
+	lines := readLog(t, filepath.Join(generated(t), "negative", "unknown-reason-version"))
+	if len(lines) != 2 {
+		t.Fatalf("%d lines, want genesis and one decision", len(lines))
+	}
+	o := parse(t, lines[1])
+	if o["type"] != "decision" || o["decision"] != "reject" || o["reason"] != "R_ORACLE_MISMATCH" {
+		t.Errorf("got %v/%v/%v", o["type"], o["decision"], o["reason"])
+	}
+	if got := o["reason_v"].(json.Number).String(); got != "2" {
+		t.Errorf("reason_v is %s, want 2", got)
+	}
+	sections := reasonSections(t)
+	if !sections["1"]["R_ORACLE_MISMATCH"] {
+		t.Error("R_ORACLE_MISMATCH is not listed in section 1")
+	}
+	if sections["2"] != nil {
+		t.Error("spec/reasons.txt has a section 2, so the vector no longer names a missing version")
 	}
 }
 
@@ -369,9 +395,9 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 			return 6
 		}
 	}
-	reasons := reasonsV1(t)
+	sections := reasonSections(t)
 	for _, o := range objs {
-		if !reasons[o["reason"].(string)] {
+		if !sections[o["reason_v"].(json.Number).String()][o["reason"].(string)] {
 			return 9
 		}
 	}
@@ -676,15 +702,22 @@ func loadKeyring(t *testing.T, path string) map[string]ringKey {
 	return keys
 }
 
-// reasonsV1 returns the codes in spec/reasons.txt section [v=1]. The file must
-// be exactly SPEC §3.5; a file that is not fails the test.
-func reasonsV1(t *testing.T) map[string]bool {
+// reasonSections returns every section of spec/reasons.txt, keyed by its
+// version as written. The file must be exactly SPEC §3.5; a file that is not
+// fails the test. It does not pick a section: the caller names one.
+func reasonSections(t *testing.T) map[string]map[string]bool {
 	t.Helper()
 	sections, err := parseReasons(mustRead(t, "../../spec/reasons.txt"))
 	if err != nil {
 		t.Fatalf("spec/reasons.txt: %v", err)
 	}
-	return sections["1"]
+	return sections
+}
+
+// reasonsV1 returns the codes in spec/reasons.txt section [v=1].
+func reasonsV1(t *testing.T) map[string]bool {
+	t.Helper()
+	return reasonSections(t)["1"]
 }
 
 var (

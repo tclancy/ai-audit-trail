@@ -81,6 +81,7 @@ func (g *generator) signedNegatives() []vector {
 		g.genesisVariant("nested-too-deep", checkRoundTrip, func(f map[string]any) { f["mono"] = fiveDeep }),
 		g.lineTooLong(),
 		g.unknownReason(),
+		g.unknownReasonVersion(),
 		g.decisionVariant("approve-oracle-mismatch", func(f map[string]any) { f["oracle"] = "mismatch" }),
 		g.decisionVariant("approve-wrong-reason", func(f map[string]any) { f["reason"] = "R_POLICY_DENY" }),
 		g.decisionVariant("decision-reserved-reason", func(f map[string]any) {
@@ -137,6 +138,20 @@ func (g *generator) unknownReason() vector {
 	f["reason"] = "R_NOT_A_REASON"
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	return negative("unknown-reason", checkReason, jsonl(c.lines))
+}
+
+// unknownReasonVersion is genesis then a rejecting decision whose reason is
+// listed in reasons.txt section v=1 and whose reason_v is 2, a section the
+// file does not have. The code is a listed one so the version is the only
+// thing wrong: a reader that looks a code up in any section, or falls back to
+// the section it has, passes this record (issue #63).
+func (g *generator) unknownReasonVersion() vector {
+	c := g.newChain()
+	c.boot()
+	f := c.next("decision", decisionFields(false))
+	f["reason_v"] = int64(2)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return negative("unknown-reason-version", checkReason, jsonl(c.lines))
 }
 
 // decisionVariant is genesis then an approving decision with one change,
