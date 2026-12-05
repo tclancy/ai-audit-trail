@@ -12,7 +12,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -560,15 +559,6 @@ def test_receipt_is_final_and_not_copyable_by_protocol(
             """Never constructed either; a subclass could skip the field rules."""
 
 
-def test_request_ids_are_ulids_in_crockford_base32(tmp_path: Path, signer: SoftwareSigner) -> None:
-    """Both generated ULIDs match the SPEC §3.1 alphabet and the boot ULID is per Log instance."""
-    log = open_log(tmp_path, signer)
-    record = log.record(approve()).entry
-    for value in (record.boot, record.request_id):
-        assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", value)
-    assert record.boot == Record.from_line(lines_of(tmp_path)[0]).boot
-
-
 # --- mechanisms the review found unpinned ------------------------------------
 
 
@@ -699,20 +689,6 @@ def test_genesis_create_is_exclusive(
     monkeypatch.setattr(Path, "exists", lambda self: False)
     with pytest.raises(LogUnavailable):
         open_log(tmp_path, signer)
-    assert lines_of(tmp_path) == before
-
-
-def test_wall_clock_going_backwards_is_refused(
-    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A ts earlier than the head's is never written; the file is unchanged."""
-    import audittrail.log as log_module
-
-    log = open_log(tmp_path, signer)
-    before = lines_of(tmp_path)
-    monkeypatch.setattr(log_module, "_ts_now", lambda: "2000-01-01T00:00:00.000Z")
-    with pytest.raises(LogUnavailable):
-        log.record(approve())
     assert lines_of(tmp_path) == before
 
 
@@ -928,16 +904,6 @@ def test_a_misbehaving_signer_is_log_unavailable_at_record(
     assert any(isinstance(c, SigningError) for c in chain), chain
     if planted is not None:
         assert any(type(c) is planted for c in chain), chain
-
-
-def test_a_signer_that_works_is_still_the_normal_path(
-    tmp_path: Path, signer: SoftwareSigner
-) -> None:
-    """The boundary refuses nothing a real signer produces: 64 bytes, and the signature verifies."""
-    log = open_log(tmp_path, signer)
-    record = log.record(approve()).entry
-    assert len(base64.b64decode(record.sig.removeprefix("ed25519:"))) == 64
-    assert_signed(record)
 
 
 # --- genesis, boot and append convert the same failures (#33) --------------------

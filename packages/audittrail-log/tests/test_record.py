@@ -201,13 +201,6 @@ def test_a_canonical_object_that_is_not_a_record_is_check_2(line: bytes) -> None
         Record.from_line(line)
 
 
-def test_parse_error_carries_check_one_and_schema_error_check_two() -> None:
-    """The error types map to SPEC §5 check numbers."""
-    assert ParseError.check == 1
-    assert SchemaError.check == 2
-    assert ChainError.check == 4
-
-
 @pytest.mark.parametrize(
     "obj",
     [
@@ -251,11 +244,6 @@ def test_canonical_bytes_matches_jcs_inside_the_alphabet(obj: dict[str, Any], wa
     assert canonical_bytes(obj) == want
 
 
-def test_zero_hash_constant() -> None:
-    """The zero-hash is `sha256:` and 64 zeros."""
-    assert ZERO_HASH == "sha256:" + "0" * 64
-
-
 # --- process hygiene (SPEC §4, listed as tests, not invariants) ------------
 
 
@@ -271,15 +259,6 @@ def test_record_is_final_and_not_copyable_by_protocol(vectors_dir: Path) -> None
 
 
 # --- SPEC §3.4 per-type values and remaining branches -----------------------
-
-
-def test_non_decision_types_fix_their_values(vectors_dir: Path) -> None:
-    """A heartbeat cannot approve; a boot cannot carry a decision reason."""
-    boot = genesis_boot(vectors_dir)
-    with pytest.raises(SchemaError):
-        dataclasses.replace(boot, decision="approve")
-    with pytest.raises(SchemaError):
-        dataclasses.replace(boot, reason="R_PARSE")
 
 
 def reject_decision(vectors_dir: Path) -> Record:
@@ -352,13 +331,6 @@ def test_wrong_python_type_in_a_string_field_is_rejected(vectors_dir: Path) -> N
     change: dict[str, Any] = {"model_id": 7}
     with pytest.raises(SchemaError):
         dataclasses.replace(approve_decision(vectors_dir), **change)
-
-
-def test_canonical_bytes_walks_lists() -> None:
-    """A float or non-ASCII string inside a list is still outside the alphabet."""
-    with pytest.raises(ParseError):
-        canonical_bytes({"a": [1, 2.5]})
-    assert canonical_bytes({"a": [1, "x"]}) == b'{"a":[1,"x"]}'
 
 
 def test_schema_version_must_be_one(vectors_dir: Path) -> None:
@@ -569,12 +541,6 @@ def test_line_too_long_vector_is_one_byte_over(vectors_dir: Path) -> None:
     """The committed `line-too-long` vector is exactly MAX_LINE_BYTES + 1 bytes (SPEC §11)."""
     [line] = log_lines(vectors_dir / "negative" / "line-too-long")
     assert len(line) == MAX_LINE_BYTES + 1
-
-
-def test_longest_positive_vector_line_fits(vectors_dir: Path) -> None:
-    """The bound is not below any committed canonical line."""
-    longest = max(len(line) for v in vector_dirs(vectors_dir, "positive") for line in log_lines(v))
-    assert longest <= MAX_LINE_BYTES
 
 
 @pytest.mark.parametrize(

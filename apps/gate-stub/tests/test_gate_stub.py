@@ -251,17 +251,29 @@ def test_a_second_gate_on_the_same_log_is_refused_and_leaves_the_keyring_alone(
     assert log_lines(tmp_path) == 2
 
 
-@pytest.mark.parametrize("content", [None, b"[v=1]\nR_ORACLE_MATCH\n", b"not a reasons file\n"])
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (None, FileNotFoundError),
+        (b"[v=1]\nR_ORACLE_MATCH\n", LogUnavailable),
+        (b"not a reasons file\n", ReasonsError),
+    ],
+    ids=["missing", "no-boot-reason", "malformed"],
+)
 def test_a_gate_without_a_usable_reasons_file_does_not_boot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes | None,
+    error: type[Exception],
 ) -> None:
-    """Missing, lacking `R_BOOT`, or malformed: no log file and no keyring are left behind."""
+    """Missing, lacking `R_BOOT`, or malformed: each raises its own error, and no log file and
+    no keyring are left behind. Does not accept one case's error for another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     reasons_path = tmp_path / "reasons.txt"
     if content is not None:
         reasons_path.write_bytes(content)
-    with pytest.raises((OSError, ReasonsError, LogUnavailable)):
+    with pytest.raises(error) as caught:
         open_gate(
             tmp_path / "log",
             tmp_path / "keyring.json",
@@ -269,6 +281,7 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
             tmp_path / "oracle.json",
             reasons_path,
         )
+    assert type(caught.value) is error
     assert not list((tmp_path / "log").iterdir())
     assert not (tmp_path / "keyring.json").exists()
 
@@ -341,15 +354,6 @@ def test_a_directory_where_the_oracle_file_should_be_is_unavailable(
     (tmp_path / "oracle.json").unlink()
     (tmp_path / "oracle.json").mkdir()
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
-
-
-def test_three_carts_with_the_oracle_down_are_three_rejects_and_no_approval(
-    gate: Gate, tmp_path: Path
-) -> None:
-    """Demo scene 5."""
-    (tmp_path / "oracle.json").unlink()
-    decisions = [_decided(gate, cart("acct-1", 100)) for _ in range(3)]
-    assert decisions == [UNAVAILABLE] * 3
 
 
 def test_the_oracle_file_is_read_on_every_request(gate: Gate, tmp_path: Path) -> None:

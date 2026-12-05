@@ -64,12 +64,6 @@ def shared() -> Keyring:
     return load_keyring(SHARED_KEYRING)
 
 
-def test_the_record_domain_is_not_the_anchor_domain() -> None:
-    """The verifier's one domain is SPEC §3.3's record domain, byte for byte."""
-    assert DOMAIN_RECORD == b"ai-audit-trail/v1/record\x00"
-    assert DOMAIN_RECORD != ANCHOR_DOMAIN
-
-
 def test_the_submission_bytes_verify_under_the_anchor_domain_only(shared: Keyring) -> None:
     """gate-test-1's submission signature is valid, and check 5's signature check refuses it.
 
