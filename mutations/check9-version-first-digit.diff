@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 0f9aa3e..3f9d911 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -246,7 +246,7 @@ def _check_9_reasons(
+     check which reason goes with which record type or decision; that is check 2.
+     """
+     for line, record in zip(lines, records, strict=True):
+-        if record["reason"] not in reasons.get(record["reason_v"], frozenset()):
++        if record["reason"] not in reasons.get(int(str(record["reason_v"])[:1]), frozenset()):
+             return Failure(9, line.file, line.number, "reason is not in section reason_v")
+     return None
+ 
