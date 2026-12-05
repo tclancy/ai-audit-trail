@@ -1,5 +1,5 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index de91f59..fcd7cb1 100644
+index 96142ca..023c8a5 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
 @@ -193,8 +193,6 @@ class Log:

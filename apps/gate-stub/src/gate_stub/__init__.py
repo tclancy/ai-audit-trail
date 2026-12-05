@@ -37,7 +37,8 @@ ACTOR = "spiffe://skeleton.local/agent"
 MODEL_ID = "stub-model"
 KID = "gate-dev-1"
 HEARTBEAT_S = 60
-"""Seconds between heartbeat records. Given to `Log`, so the boot record names it (SPEC §3.4)."""
+"""Seconds after a heartbeat or boot at which the next heartbeat is due; the serving loop
+writes it on its first pass after that. Given to `Log`, so the boot record names it (SPEC §3.4)."""
 MAX_ORACLE_BYTES = 65536
 """An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
@@ -246,6 +247,7 @@ class _Server(ThreadingHTTPServer):
         It runs in the thread that runs `serve_forever`, at least once per poll interval
         whether or not a request came in. Catches nothing: a `LogUnavailable` leaves
         `serve_forever`, and a gate that cannot write its heartbeat serves nothing more.
+        Does not call the base class: its `service_actions` does nothing.
         """
         self.gate.heartbeat_if_due()
 

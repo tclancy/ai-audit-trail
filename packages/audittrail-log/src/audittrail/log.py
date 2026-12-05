@@ -4,11 +4,11 @@
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
 `fsync`s it. Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
-exact guarantee: a line for which `record()` raised may still be on disk, complete and
-correctly chained, with no receipt issued; a short write (disk full, size limit) can leave
-partial bytes that every writer then refuses until M2's torn-line discard. Not here yet:
-anchors, key rotation, file rotation (a directory with more than the first file is
-refused), the torn-line discard, and the boot self-check through the verifier (M2, M3).
+exact guarantee: a line for which `record()` or `heartbeat()` raised may still be on disk,
+complete and correctly chained, with no receipt issued; a short write (disk full, size
+limit) can leave partial bytes that every writer then refuses until M2's torn-line discard.
+Not here yet: anchors, key rotation, file rotation (a directory with more than the first file
+is refused), the torn-line discard, and the boot self-check through the verifier (M2, M3).
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ class DecisionFields:
 
 @final
 class Receipt:
-    """The bytes of one written decision line and its parsed record. Final; not copyable.
+    """The bytes of one written decision or heartbeat line and its record. Final; not copyable.
 
     Proves that this writer signed and wrote the line. Does not prove inclusion to anyone
     else; that is reconciliation's job (SPEC §6 rule 8).

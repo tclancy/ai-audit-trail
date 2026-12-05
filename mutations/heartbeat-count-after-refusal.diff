@@ -1,5 +1,5 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index de91f59..2c467e4 100644
+index 96142ca..9043f7c 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
 @@ -295,6 +295,7 @@ class Log:
@@ -10,3 +10,11 @@ index de91f59..2c467e4 100644
                  line = self._signed_line(
                      record_type, specific, seq=head.seq + 1, prev=self._head_hash
                  )
+@@ -305,7 +306,6 @@ class Log:
+                 _close(fd)
+             entry = Record.from_line(line)
+             self._head, self._head_hash = entry, _sha256_of(line)
+-            self._since_hb = _since_hb_after(record_type, self._since_hb)
+             return Receipt(line, entry)
+ 
+     def _require_disk_head_matches(self, fd: int) -> Record:

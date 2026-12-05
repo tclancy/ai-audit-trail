@@ -1357,6 +1357,34 @@ def test_a_refused_decision_is_not_counted_and_a_refused_heartbeat_keeps_the_cou
     assert log.heartbeat().entry.since_hb == 0
 
 
+def test_heartbeat_refuses_when_the_disk_head_moved_behind_it(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Another writer makes this Log's head stale; heartbeat() raises and writes nothing,
+    as record() does. A heartbeat does not adopt whatever head it finds."""
+    stale = open_log(tmp_path, signer)
+    open_log(tmp_path, signer)  # second boot moves the head
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
+        stale.heartbeat()
+    assert lines_of(tmp_path) == before
+
+
+def test_a_heartbeat_under_a_reasons_file_without_its_reason_is_refused(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The reasons file is asked for a heartbeat as for any record (issue #29): without
+    `R_HEARTBEAT` in it the heartbeat is `LogUnavailable` and nothing is written, while a
+    decision whose reason is listed still is. Does not show the log refuses to open: it opens."""
+    log = log_with(tmp_path, signer, b"[v=1]\nR_BOOT\nR_ORACLE_MATCH\n")
+    log.record(approve())
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not in the reasons file"):
+        log.heartbeat()
+    assert lines_of(tmp_path) == before
+    assert log.record(approve()).entry.seq == 2
+
+
 def test_heartbeats_among_threads_of_decisions_each_carry_what_the_chain_shows(
     tmp_path: Path, signer: SoftwareSigner
 ) -> None:
