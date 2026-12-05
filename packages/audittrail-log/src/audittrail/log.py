@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The append-only log writer: genesis or boot at init, then `record()` (SPEC §3.6, §4).
+"""The append-only log writer: a boot at init, then `record()` and `heartbeat()` (SPEC §4).
 
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
@@ -7,8 +7,8 @@ this writer last saw, builds and signs the next record, writes the whole line in
 exact guarantee: a line for which `record()` raised may still be on disk, complete and
 correctly chained, with no receipt issued; a short write (disk full, size limit) can leave
 partial bytes that every writer then refuses until M2's torn-line discard. Not here yet:
-heartbeats, anchors, key rotation, file rotation (a directory with more than the first file
-is refused), the torn-line discard, and the boot self-check through the verifier (M2, M3).
+anchors, key rotation, file rotation (a directory with more than the first file is
+refused), the torn-line discard, and the boot self-check through the verifier (M2, M3).
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from typing import Any, NoReturn, final
 from audittrail.keyring import Keyring, KeyringError
 from audittrail.reasons import Reasons
 from audittrail.record import (
+    HEARTBEAT_CART_HASH,
     MAX_LINE_BYTES,
     ZERO_HASH,
     Record,
@@ -182,6 +183,7 @@ class Log:
             raise LogUnavailable(f"cannot draw the boot id: {e}") from e
         self._head: Record | None = None
         self._head_hash = ZERO_HASH
+        self._since_hb = 0
         self._write_boot()
 
     def record(self, fields: DecisionFields) -> Receipt:
@@ -194,6 +196,18 @@ class Log:
         if type(fields) is not DecisionFields:
             raise SchemaError("fields: not a DecisionFields")
         return self._append("decision", dataclasses.asdict(fields))
+
+    def heartbeat(self) -> Receipt:
+        """Append one heartbeat record and return its receipt (SPEC §3.4).
+
+        Its `since_hb` is the number of decisions this `Log` has written since its last
+        heartbeat, or since its boot record if it has written none (issue #49). Raises
+        `LogUnavailable` on any failure, as `record` does, and the count then stands. Does
+        not decide when a heartbeat is due and starts no thread or timer: the caller's
+        request-serving loop calls it. Does not read earlier records to make the count, so
+        decisions written before this boot are never in it.
+        """
+        return self._append("heartbeat", self._heartbeat_fields())
 
     def _write_boot(self) -> None:
         """Create the file with a genesis boot, or append a boot adopting the head on disk.
@@ -241,11 +255,33 @@ class Log:
             "canary": "not_run",
         }
 
+    def _heartbeat_fields(self) -> dict[str, Any]:
+        """Return the SPEC §3.4 values of a heartbeat record; `since_hb` is set at write time.
+
+        Does not read the count: only `_append` does, under the lock.
+        """
+        return {
+            "actor": self._actor,
+            "app": "gate",
+            "template_hash": self._template_hash,
+            "model_id": self._model_id,
+            "policy_hash": self._policy_hash,
+            "input_ref": ZERO_HASH,
+            "cart_hash": HEARTBEAT_CART_HASH,
+            "oracle": "not_consulted",
+            "oracle_ref": ZERO_HASH,
+            "decision": "reject",
+            "reason": "R_HEARTBEAT",
+            "canary": "not_run",
+        }
+
     def _append(self, record_type: str, specific: dict[str, Any]) -> Receipt:
         """Lock, re-read the head from disk, build, sign, write one line, fsync.
 
         Raises `LogUnavailable` on any failure. A line may be on disk without a receipt if the
         failure came after the write; it is then the head and this writer refuses to go on.
+        A heartbeat is given the count of decisions here, and the count moves here, both
+        under the lock and only once the line is written.
         """
         with self._lock:
             try:
@@ -257,6 +293,8 @@ class Log:
                 head = self._require_disk_head_matches(fd)
                 if record_type == "boot":
                     specific = {**specific, "cart_hash": self._head_hash}
+                if record_type == "heartbeat":
+                    specific = {**specific, "since_hb": self._since_hb}
                 line = self._signed_line(
                     record_type, specific, seq=head.seq + 1, prev=self._head_hash
                 )
@@ -267,6 +305,7 @@ class Log:
                 _close(fd)
             entry = Record.from_line(line)
             self._head, self._head_hash = entry, _sha256_of(line)
+            self._since_hb = _since_hb_after(record_type, self._since_hb)
             return Receipt(line, entry)
 
     def _require_disk_head_matches(self, fd: int) -> Record:
@@ -319,6 +358,19 @@ class Log:
         signature = _signature_of(self._signer, canonical_bytes(fields))
         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
         return Record(**fields).line()
+
+
+def _since_hb_after(record_type: str, count: int) -> int:
+    """Return the count of decisions since the last heartbeat, after one record of this type.
+
+    A decision adds one and a heartbeat starts it again at 0. A boot record leaves it alone:
+    a `Log` writes its one boot record before anything else, when the count is 0 already.
+    """
+    if record_type == "decision":
+        return count + 1
+    if record_type == "heartbeat":
+        return 0
+    return count
 
 
 def _kid_of(signer: Signer) -> str:
