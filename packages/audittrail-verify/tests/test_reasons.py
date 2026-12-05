@@ -213,6 +213,28 @@ def test_the_unknown_reason_vector_is_exit_2_at_check_9(
     assert report["failures"][0]["line"] == 2
 
 
+def test_the_unknown_reason_version_vector_is_exit_2_at_check_9(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A listed code under a version with no section fails check 9 on line 2.
+
+    It does not show the code is unlisted: the same code in section 1 is what makes the
+    version the only thing wrong (issue #63).
+    """
+    [log] = sorted((VECTORS / "negative" / "unknown-reason-version").glob("*.jsonl"))
+    [genesis, decision] = records_of("negative/unknown-reason-version")
+    assert (decision["type"], decision["decision"]) == ("decision", "reject")
+    assert decision["reason"] in load_reasons(REASONS)[genesis["reason_v"]]
+    assert decision["reason_v"] not in load_reasons(REASONS)
+    argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), str(log)]
+    code = main(argv)
+    report = json.loads(capsys.readouterr().out)
+    assert code == 2
+    assert report["first_failing_check"] == 9
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6]
+    assert report["failures"][0]["line"] == 2
+
+
 def test_a_good_log_under_a_reasons_file_missing_its_codes_is_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
