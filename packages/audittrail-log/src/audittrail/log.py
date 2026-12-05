@@ -152,7 +152,8 @@ class Log:
         Genesis happens only when no log file exists for `log_id`. An existing file whose last
         line is not a complete, valid record is refused, and so is a directory holding any file
         for `log_id` other than the first (file rotation is M2). `reasons` is asked before every
-        record is signed, and before anything else for the five reasons a `Log` writes on
+        record is signed, and once at the start, before anything is read, drawn or written,
+        for the five reasons a `Log` writes on
         its own: a reasons file without each of them at `REASON_V` opens no log, so a gate
         that would stop at its first heartbeat does not start (issues #29, #71). Does not
         verify the chain behind the head and does not read the anchor sink; those checks are

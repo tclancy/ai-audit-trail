@@ -292,9 +292,13 @@ def test_a_second_gate_on_the_same_log_is_refused_and_leaves_the_keyring_alone(
     [
         (None, FileNotFoundError),
         (b"[v=1]\nR_ORACLE_MATCH\n", LogUnavailable),
+        (
+            b"[v=1]\nR_BOOT\nR_BOOT_TRUNCATED\nR_ANCHOR\nR_KEY_ROTATION\nR_ORACLE_MATCH\n",
+            LogUnavailable,
+        ),
         (b"not a reasons file\n", ReasonsError),
     ],
-    ids=["missing", "no-boot-reason", "malformed"],
+    ids=["missing", "none-of-its-own-reasons", "no-heartbeat-reason", "malformed"],
 )
 def test_a_gate_without_a_usable_reasons_file_does_not_boot(
     tmp_path: Path,
@@ -302,8 +306,9 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
     content: bytes | None,
     error: type[Exception],
 ) -> None:
-    """Missing, lacking `R_BOOT`, or malformed: each raises its own error, and no log file and
-    no keyring are left behind. Does not accept one case's error for another."""
+    """Missing, lacking the gate's own reasons, lacking only `R_HEARTBEAT` (issue #71), or
+    malformed: each raises its own error, and no log file and no keyring are left behind.
+    Does not accept one case's error for another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     reasons_path = tmp_path / "reasons.txt"

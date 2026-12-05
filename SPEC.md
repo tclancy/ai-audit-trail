@@ -254,7 +254,7 @@ The verifier package has no imports from `audittrail-log`. Its import root is `a
 
 ## 6. Consumer rules (wire-level; what a receipt means)
 
-A receipt proves that the gate's key signed a `decision` record. For a consumer to act on it, **all** of the following must hold, in any language:
+The receipt of a `decision` record proves that the gate's key signed that record. For a consumer to act on it, **all** of the following must hold, in any language:
 
 1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`. Schema valid includes the §3.1 rule that `reason` is listed in section `reason_v` of the reasons file, checked against the consumer's own copy of that file: a record naming a version or a code the consumer's file does not list is refused (issue #29). Schema valid also includes the §3.4 rules for a `decision`, so a signed approval whose `oracle` is not `match`, or whose `reason` is not `R_ORACLE_MATCH`, is refused here (issue #28).
 2. `sig` verifies under the keyring key for `kid`, that key's `role == "gate"`, its window includes `seq`, and the key is not retired (a retired key is accepted only within `grace_s`, default 300, of its `valid_to_seq` record's `ts`).
@@ -415,7 +415,7 @@ Nesting depth and line length were silent in §3 and §5; the round-two adversar
 
 §3.1 said `since_hb` was the decisions "since the previous heartbeat" and did not say what a restart does to the count. Settled by a human on issue #49, option A: the count starts again at 0 at every `boot` record, so each process signs a count of its own writes and start-up reads nothing beyond the head. The decisions written between the last heartbeat and a crash are still in the chain. No vector changes: the committed `heartbeat` vector has no restart in it and reads the same under either option. The verifier does not check the count yet; that rule and its negative vector arrive with check 7.
 
-## 14i. Receipts for the gate's own records; the reasons a `Log` needs at open (2026-12-06)
+## 14i. Receipts for the gate's own records; the reasons a `Log` needs at open (2026-12-05)
 
 Two gaps surfaced by writing heartbeats, both settled by a human. Issue #70: §2 and §4 called a `Receipt` the bytes of a decision line while §4 has `heartbeat`, `anchor` and `rotate_key` return one; a `Receipt` is now the bytes of any one record the `Log` wrote, and §6 rule 1 is what keeps a record that is not a decision from being acted on. Issue #71: a reasons file that listed `R_BOOT` and not `R_HEARTBEAT` opened a log that ended at its first heartbeat; `Log.__init__` now refuses to open unless all five type-reserved reasons are listed. No vector changes. The wire-format version `v` stays 1.
 
