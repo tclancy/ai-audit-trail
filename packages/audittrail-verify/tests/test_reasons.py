@@ -165,6 +165,23 @@ def test_check_9_reads_the_section_the_record_names() -> None:
     assert _check_9_reasons(lines_for(moved), moved, two) is None
 
 
+@pytest.mark.parametrize("version", [10, 11, 12, 21, 100])
+def test_check_9_reads_a_version_as_the_whole_number(version: int) -> None:
+    """A `reason_v` that begins or ends with a listed version's digits has no section.
+
+    Does not use a vector for it: every committed record carries a one-digit version.
+    """
+    genesis, decision = records_of("positive/decision-approve")
+    moved = [genesis, {**decision, "reason_v": version}]
+    failure = _check_9_reasons(lines_for(moved), moved, load_reasons(REASONS))
+    assert failure is not None and (failure.check, failure.line) == (9, 2)
+    own = parse_reasons(b"[v=1]\nR_BOOT\n[v=2]\nR_BOOT\n[v=%d]\nR_ORACLE_MATCH\n" % version)
+    assert _check_9_reasons(lines_for(moved), moved, own) is None
+    as_written = [genesis, decision]
+    failure = _check_9_reasons(lines_for(as_written), as_written, own)
+    assert failure is not None and failure.line == 2
+
+
 def test_check_9_crosses_a_file_boundary_and_names_the_second_file() -> None:
     """An unlisted reason is reported in its own file, whichever of the two files holds it."""
     logs = sorted((VECTORS / "positive" / "rotation-two-files").glob("*.jsonl"))
