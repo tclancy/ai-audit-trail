@@ -10,6 +10,12 @@ on every request until the oracle stub arrives in M5; a file the gate cannot rea
 is the oracle being down, and every cart is then rejected. Development only: the signer is
 a `SoftwareSigner` from a seed drawn at start-up, and the matching keyring is written out
 for the consumer and the verifier; Vault and the `init` service replace both in M3.
+
+Not for an open network. The server limits neither the number of connections nor how long
+one may sit idle, so a peer that holds enough idle connections uses up the process's file
+descriptors; the next heartbeat then cannot open the log, and the gate exits. Nothing is
+forged or lost: the log on disk stays valid and the gate answers nothing more. A deployment
+puts a proxy with a connection limit and an idle timeout in front of a gate.
 """
 
 from __future__ import annotations

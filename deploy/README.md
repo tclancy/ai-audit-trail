@@ -8,3 +8,7 @@
 - `compose.demo.yml` — M5: full topology with explicit networks (SPEC §9.2), Vault, MinIO, mock model, oracle stub, Locust, 90-second schedule.
 - `hardening.md` — the profile required for any agent or renderer container in production. The compose files are not a security boundary.
 - `schedules/` — fault schedules (SPEC §6.3 format).
+
+## Known limit: the gate stub must not face an open network
+
+The gate stub's HTTP server limits neither the number of connections nor how long one may sit idle. A peer that holds enough idle connections uses up the process's file descriptors; the next heartbeat then cannot open the log, and the gate exits. Nothing is forged or lost, and the log on disk stays valid, but the gate is down until it is restarted. The compose files keep the gate on an internal network. A deployment puts a proxy with a connection limit and an idle timeout in front of a gate; that is the integrator's to provide.
