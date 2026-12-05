@@ -222,7 +222,8 @@ def test_the_unknown_reason_version_vector_is_exit_2_at_check_9(
     version the only thing wrong (issue #63).
     """
     [log] = sorted((VECTORS / "negative" / "unknown-reason-version").glob("*.jsonl"))
-    [genesis, decision] = [json.loads(line) for line in log.read_bytes().splitlines()]
+    [genesis, decision] = records_of("negative/unknown-reason-version")
+    assert (decision["type"], decision["decision"]) == ("decision", "reject")
     assert decision["reason"] in load_reasons(REASONS)[genesis["reason_v"]]
     assert decision["reason_v"] not in load_reasons(REASONS)
     argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), str(log)]
