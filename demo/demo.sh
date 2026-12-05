@@ -5,6 +5,8 @@
 #   agent        posts carts and hands receipts to the consumer   reaches: gate, keyring (ro)
 #                (it mounts neither the log volume nor the oracle volume)
 #   disk         edits the log file, then runs the verifier       reaches: log (rw), keyring (ro)
+#                (one byte, in place: the gate may write a heartbeat at any moment,
+#                and nothing the gate writes is moved or lost)
 #   oracle-up    } the oracle's owner puts the table in place     reaches: oracle file
 #   oracle-down  } and takes it away
 #   agent-oracle-down   the agent again, after the oracle is gone reaches: gate
@@ -85,16 +87,36 @@ verdict() {
   [ "$rc" -eq "$1" ] || { printf 'scene 4: expected exit %s\n' "$1" >&2; exit 1; }
 }
 
+# flip OLD NEW: overwrite the first OLD in the log with NEW, in place, and print the number
+# of the line it was on. The two are the same length and nothing else in the file is
+# touched: no rewrite, no rename, no truncation, so a record the gate appends meanwhile
+# stays where it is.
+flip() {
+  python3 -c '
+import sys
+path, old, new = sys.argv[1], sys.argv[2].encode("ascii"), sys.argv[3].encode("ascii")
+if len(old) != len(new):
+    sys.exit("flip: the two are not the same length")
+with open(path, "r+b") as f:
+    data = f.read()
+    at = data.find(old)
+    if at < 0:
+        sys.exit("flip: not found in the log")
+    f.seek(at)
+    f.write(new)
+print(data.count(b"\n", 0, at) + 1)' "$LOG" "$1" "$2"
+}
+
 disk() {
-  say "Scene 4: one byte changed in line 2 of the log"
-  cp "$LOG" /tmp/log.before
-  sed -i '2s/"app":"skeleton-app"/"app":"skeleton-apq"/' "$LOG"
-  cmp -s "$LOG" /tmp/log.before && { echo 'scene 4: the log did not change' >&2; exit 1; }
+  say "Scene 4: one byte changed in the first decision in the log"
+  line=$(flip '"app":"skeleton-app"' '"app":"skeleton-apq"')
+  printf 'changed line %s\n' "$line"
   verdict 2
   want 4 "$report" '"check": 4'
-  want 4 "$report" '"line": 3'
-  printf 'the chain breaks at line 3: its prev is no longer the hash of line 2\n'
-  cp /tmp/log.before "$LOG"
+  want 4 "$report" "\"line\": $((line + 1))"
+  printf 'the chain breaks at line %s: its prev is no longer the hash of line %s\n' "$((line + 1))" "$line"
+  restored=$(flip '"app":"skeleton-apq"' '"app":"skeleton-app"')
+  [ "$restored" -eq "$line" ] || { echo 'scene 4: restored a different line' >&2; exit 1; }
   printf 'byte restored\n'
   verdict 4
   want 4 "$report" '"first_failing_check": null'
