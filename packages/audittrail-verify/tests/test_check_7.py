@@ -62,7 +62,7 @@ def at(record: dict[str, Any], plus: timedelta = timedelta(0)) -> datetime:
 
 def ts_of(when: datetime) -> str:
     """An instant in the §3.1 `ts` form. Drops anything below a millisecond."""
-    return f"{when:%Y-%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z"
+    return f"{when.year:04d}-{when:%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z"
 
 
 def run(
@@ -328,6 +328,100 @@ def test_findings_before_a_failure_are_still_reported() -> None:
     assert [f["seq_boot"] for f in findings] == [2]
 
 
+def test_a_stale_log_keeps_its_downtime_finding_and_names_the_clock(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The downtime vector verified an hour late: exit 2 as stale, the finding still listed.
+
+    The report of a failing run carries `findings`, `clock` and `now` like any other.
+    """
+    late = "2026-10-10T02:00:00.000Z"
+    code, report = run("positive/downtime", capsys, "--now", late)
+    assert code == 2
+    assert report["failures"][0]["message"].startswith("stale:")
+    assert [f["kind"] for f in report["findings"]] == ["downtime"]
+    assert (report["clock"], report["now"]) == ("now", late)
+
+
+def test_every_downtime_is_listed_in_order() -> None:
+    """Two restarts after two long gaps: two findings, the earlier first."""
+    first = records_of("positive/downtime")
+    shift = at(first[-1], timedelta(hours=2)) - at(first[2])
+    second = [{**r, "seq": r["seq"] + 2, "ts": ts_of(at(r, shift))} for r in first[2:]]
+    failure, findings = check_7([*first, *second], at(second[-1]))
+    assert failure is None
+    assert [(f["seq_before"], f["seq_boot"]) for f in findings] == [(1, 2), (3, 4)]
+    assert [f["duration_ms"] for f in findings] == [3_601_000, 7_200_000]
+
+
+def test_a_boot_record_under_another_configuration_keeps_the_findings_before_it() -> None:
+    """Downtime, then a later boot record with the wrong hash: that failure and the finding."""
+    records = records_of("positive/downtime")
+    again = {**records[2], "seq": 4, "ts": records[3]["ts"], "oracle_ref": "sha256:" + "c" * 64}
+    failure, findings = check_7([*records, again], at(again))
+    assert failure == (5, "boot record does not hash the given boot configuration")
+    assert [f["seq_boot"] for f in findings] == [2]
+
+
+def test_a_late_boot_record_is_downtime_whatever_its_boot_id() -> None:
+    """The exception is for the record's type: a boot record that repeats the old id still counts.
+
+    Check 6 is what judges `boot` ids; check 7 reads only `type`.
+    """
+    records = records_of("positive/downtime")
+    same_id = [*records[:2], {**records[2], "boot": records[1]["boot"]}, records[3]]
+    failure, findings = check_7(same_id, at(same_id[-1]))
+    assert failure is None
+    assert len(findings) == 1
+
+
+def test_a_gap_across_a_file_boundary_is_measured_like_any_other() -> None:
+    """The first record of a second file, late: it fails, and the failure names that file."""
+    genesis, decision = records_of("positive/decision-approve")
+    late = {**decision, "ts": ts_of(at(genesis, LIMIT + MS))}
+    lines = [Line("a.jsonl", 1, b""), Line("b.jsonl", 1, b"")]
+    failure, _ = _check_7_heartbeats(lines, [genesis, late], CONFIG, at(late))
+    assert failure is not None
+    assert (failure.check, failure.file, failure.line) == (7, "b.jsonl", 1)
+
+
+def test_a_file_set_with_no_boot_record_passes_check_7_and_is_exit_4(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No boot record, so no hash was compared: the report says the prefix is unverified.
+
+    The second file of the two-file rotation vector alone. Check 7 has nothing to hold the
+    configuration to, and the run cannot be exit 0 (SPEC §5, check 7).
+    """
+    log = sorted((VECTORS / "positive" / "rotation-two-files").glob("*.jsonl"))[1]
+    argv = ["--keyring", str(VECTORS / "positive" / "rotation-two-files" / "keyring.json")]
+    argv += ["--reasons", str(REASONS), "--boot-config", str(BOOT_CONFIG)]
+    code = main([*argv, "--now", "2026-10-10T00:01:00.000Z", str(log)])
+    report = json.loads(capsys.readouterr().out)
+    assert (code, report["prefix_unverified"]) == (4, True)
+    assert 7 in report["checks_passed"]
+    assert report["exit"] != 0
+
+
+@pytest.mark.parametrize(
+    ("vector", "check"),
+    [("ts-decreases", 6), ("heartbeat-gap", 7), ("stale", 7), ("unknown-reason", 9)],
+)
+def test_the_checks_run_in_spec_order_around_check_7(
+    vector: str, check: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each vector verified a day late is stale as well: check 6 still wins, check 9 loses.
+
+    At its own `vector.now` each fails only the check named; a day later every one of them
+    also fails check 7, so the first failure reported shows where check 7 sits.
+    """
+    name = f"negative/{vector}"
+    assert run(name, capsys, "--now", now_for(name))[1]["first_failing_check"] == check
+    code, report = run(name, capsys, "--now", "2026-10-11T00:00:00.000Z")
+    assert code == 2
+    assert report["first_failing_check"] == min(check, 7)
+
+
 # --- staleness and the clock --------------------------------------------------
 
 
@@ -411,6 +505,19 @@ def test_a_now_that_is_not_an_instant_in_the_ts_form_is_a_usage_error(
     code, report = run("positive/decision-approve", capsys, "--now", value)
     assert code == 3
     assert "usage" in report["error"]
+
+
+def test_the_report_writes_now_with_a_four_digit_year(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Year 999 is `0999` in the report, on every platform; `%Y` alone does not promise that."""
+    early = "0999-12-31T23:59:59.999Z"
+    code, report = run("positive/decision-approve", capsys, "--now", early)
+    assert (code, report["now"]) == (4, early)
+    assert cli._ts_of(datetime(1, 1, 1, tzinfo=UTC)) == "0001-01-01T00:00:00.000Z"
+    assert cli._ts_of(datetime(2026, 3, 4, 5, 6, 7, 89_999, tzinfo=UTC)) == (
+        "2026-03-04T05:06:07.089Z"
+    )
 
 
 def test_now_given_twice_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

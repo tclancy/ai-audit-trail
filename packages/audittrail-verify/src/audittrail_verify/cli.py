@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         now = _wall_clock() if args.now is None else args.now
         report = verify([Path(f) for f in args.files], keyring, reasons, boot_config, now)
         report["clock"] = "wall" if args.now is None else "now"
-        report["now"] = f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03d}Z"
+        report["now"] = _ts_of(now)
     except SystemExit as e:  # argparse: usage already on stderr
         report = {"exit": 3, "error": f"usage error ({e.code})"}
     except Exception as e:  # noqa: BLE001  SPEC §5: every exception is exit 3
@@ -62,6 +62,15 @@ def _write(report: dict[str, Any]) -> int:
 def _wall_clock() -> datetime:
     """Return the verifier's wall clock in UTC. Tests replace this; nothing else should."""
     return datetime.now(UTC)
+
+
+def _ts_of(when: datetime) -> str:
+    """Write a UTC time in the SPEC §3.1 `ts` form, dropping what is below a millisecond.
+
+    The year is padded here and not by `%Y`, which pads to four digits on some platforms
+    and not on others. Does not convert from another zone.
+    """
+    return f"{when.year:04d}-{when:%m-%dT%H:%M:%S}.{when.microsecond // 1000:03d}Z"
 
 
 def _instant(text: str) -> datetime:

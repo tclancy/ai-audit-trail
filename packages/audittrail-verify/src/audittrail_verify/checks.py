@@ -225,9 +225,8 @@ def _check_6_clocks(lines: list[Line], records: list[dict[str, Any]]) -> Failure
     `boot` may differ from the previous record's only on a `boot` record; `mono` never falls
     while `boot` stays the same; `ts` never falls at all. `ts` is compared as text, which
     orders the fixed-width §3.1 pattern as time, check 2 having refused any that names no
-    instant. Does not require a `boot` record to change
-    `boot`, does not compare `mono` across a change of `boot`, and does not look at how far
-    apart two records are (check 7).
+    instant. Does not require a `boot` record to change `boot`, does not compare `mono`
+    across a change of `boot`, and does not look at how far apart two records are (check 7).
     """
     for i in range(1, len(records)):
         problem = _clock_problem(records[i - 1], records[i])
@@ -256,8 +255,10 @@ def _check_7_heartbeats(
     A `boot` record whose `oracle_ref` is not the hash of the given configuration line
     fails. A record more than `2 × heartbeat_s` after the one before it fails, unless it is
     a `boot` record: then the gap is a `downtime` finding and not a failure (issue #47). A
-    last record more than `2 × heartbeat_s` before `now` fails as `stale`. Does not read a
-    clock, does not count heartbeats, and does not check `since_hb`.
+    log none of whose records fails is then held to `_stale`. Does not read a clock, does
+    not count heartbeats, does not check `since_hb`, and compares no hash for a file set
+    that holds no `boot` record: its `heartbeat_s` is the line's alone, and such a set has
+    lost its prefix, which is exit 4 already.
     """
     limit_us = 2 * config.heartbeat_s * 1_000_000
     findings: list[dict[str, Any]] = []
@@ -265,22 +266,31 @@ def _check_7_heartbeats(
         if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
             problem = "boot record does not hash the given boot configuration"
             return Failure(7, line.file, line.number, problem), findings
-        gap_us = 0 if i == 0 else _microseconds_between(records[i - 1], record["ts"])
+        gap_us = 0 if i == 0 else _microseconds_between(records[i - 1]["ts"], record["ts"])
         if gap_us <= limit_us:
             continue
         if record["type"] != "boot":
             problem = "more than 2 x heartbeat_s after the record before it"
             return Failure(7, line.file, line.number, problem), findings
         findings.append(_downtime(records[i - 1], record, gap_us))
-    if (now - instant_of(records[-1]["ts"])) // _MICROSECOND > limit_us:
-        problem = "stale: the last record is more than 2 x heartbeat_s before now"
-        return Failure(7, lines[-1].file, lines[-1].number, problem), findings
-    return None, findings
+    return _stale(lines[-1], records[-1], limit_us, now), findings
 
 
-def _microseconds_between(previous: dict[str, Any], ts: str) -> int:
-    """Whole microseconds from `previous`'s `ts` to `ts`. Negative if `ts` is the earlier."""
-    return (instant_of(ts) - instant_of(previous["ts"])) // _MICROSECOND
+def _stale(line: Line, last: dict[str, Any], limit_us: int, now: datetime) -> Failure | None:
+    """Return the `stale` failure if the last record is more than the limit before `now`.
+
+    Measured in whole microseconds, the resolution of a clock. A `now` earlier than the
+    record is not stale. Does not read a clock and looks at no other record.
+    """
+    if (now - instant_of(last["ts"])) // _MICROSECOND <= limit_us:
+        return None
+    problem = "stale: the last record is more than 2 x heartbeat_s before now"
+    return Failure(7, line.file, line.number, problem)
+
+
+def _microseconds_between(earlier_ts: str, later_ts: str) -> int:
+    """Whole microseconds from one `ts` to another. Negative if the second is the earlier."""
+    return (instant_of(later_ts) - instant_of(earlier_ts)) // _MICROSECOND
 
 
 def _downtime(previous: dict[str, Any], boot: dict[str, Any], gap_us: int) -> dict[str, Any]:

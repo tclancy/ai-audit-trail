@@ -135,8 +135,8 @@ func (g *generator) heartbeatGap() vector {
 	return v
 }
 
-// stale is genesis and a decision, verified at a `now` one millisecond more
-// than the limit after the decision's ts. The log is sound; only its age fails.
+// stale is genesis and two rejecting decisions, verified at a `now` one
+// millisecond more than the limit after the last one's ts. The log is sound; only its age fails.
 func (g *generator) stale() vector {
 	c := g.newChain()
 	c.boot()
