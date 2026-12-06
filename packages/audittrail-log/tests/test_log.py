@@ -371,40 +371,106 @@ def test_record_refuses_a_reason_the_reasons_file_does_not_list(
     assert log.record(reject()).entry.seq == 1
 
 
-@pytest.mark.parametrize(
-    "file",
-    [b"[v=1]\nR_ORACLE_MATCH\nR_ORACLE_MISMATCH\n", b"[v=2]\nR_BOOT\nR_ORACLE_MATCH\n"],
-    ids=["no-R_BOOT", "no-section-1"],
-)
-def test_no_log_opens_under_a_reasons_file_that_does_not_list_its_boot_reason(
-    tmp_path: Path, signer: SoftwareSigner, file: bytes
+OWN_REASONS = ["R_BOOT", "R_BOOT_TRUNCATED", "R_HEARTBEAT", "R_ANCHOR", "R_KEY_ROTATION"]
+"""SPEC §3.4's type-reserved reasons, written out so the module's set cannot define the test."""
+
+
+def reasons_file(version: int, codes: list[str]) -> bytes:
+    """A reasons file with one section holding exactly these codes."""
+    return f"[v={version}]\n".encode("ascii") + "".join(c + "\n" for c in codes).encode("ascii")
+
+
+@pytest.mark.parametrize("missing", OWN_REASONS)
+def test_no_log_opens_under_a_reasons_file_that_lacks_one_of_its_own_reasons(
+    tmp_path: Path, signer: SoftwareSigner, missing: str
 ) -> None:
-    """The boot record is asked like any other; no file is created. With `R_BOOT` listed, it is."""
-    with pytest.raises(LogUnavailable):
-        Log(
-            tmp_path,
-            "test",
-            signer,
-            reasons=Reasons.from_bytes(file),
-            actor=GATE,
-            template_hash=TEMPLATE,
-            model_id="test-model-1",
-            policy_hash=POLICY,
-        )
+    """Issue #71: each of the five reasons a `Log` writes on its own must be listed before it
+    opens. Without any one of them the error names it, no file is created and the signer is
+    never asked. Does not wait for the first heartbeat, anchor or rotation to find out.
+
+    The `signer` fixture is here for the dev flag it sets; the signer used is the counting one.
+    """
+    counting = CountingSigner()
+    codes = [c for c in OWN_REASONS if c != missing] + ["R_ORACLE_MISMATCH"]
+    with pytest.raises(LogUnavailable, match=f"does not list {missing} at reason_v"):
+        log_with(tmp_path, counting, reasons_file(1, codes))
+    assert counting.calls == 0
     assert not list(tmp_path.glob("*.jsonl"))
-    log = Log(
-        tmp_path,
-        "test",
-        signer,
-        reasons=Reasons.from_bytes(b"[v=1]\nR_BOOT\nR_ORACLE_MISMATCH\n"),
-        actor=GATE,
-        template_hash=TEMPLATE,
-        model_id="test-model-1",
-        policy_hash=POLICY,
-    )
+
+
+def test_no_log_opens_when_its_own_reasons_are_listed_under_another_version(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """All five under `[v=2]` is none of them at the version a `Log` writes. Under `[v=1]`
+    the log opens, writes a listed decision reason and refuses an unlisted one."""
+    codes = [*OWN_REASONS, "R_ORACLE_MISMATCH"]
+    with pytest.raises(LogUnavailable):
+        log_with(tmp_path, signer, reasons_file(2, codes))
+    assert not list(tmp_path.glob("*.jsonl"))
+    log = log_with(tmp_path, signer, reasons_file(1, codes))
     assert log.record(reject()).entry.reason == "R_ORACLE_MISMATCH"
     with pytest.raises(LogUnavailable):
         log.record(approve())
+
+
+def test_its_own_reasons_under_another_version_beside_a_listed_boot_reason_open_no_log(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The five are asked for at the version a `Log` writes, not in any section. `R_BOOT`
+    under `[v=1]` with all five under `[v=2]` is issue #71 again: without the check at open
+    the boot record is written and the log ends at its first heartbeat."""
+    file = reasons_file(1, ["R_BOOT", "R_ORACLE_MATCH"]) + reasons_file(2, OWN_REASONS)
+    with pytest.raises(LogUnavailable, match="does not list R_ANCHOR at reason_v"):
+        log_with(tmp_path, signer, file)
+    assert not list(tmp_path.glob("*.jsonl"))
+
+
+def test_the_first_missing_reason_in_alphabetical_order_is_the_one_named(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """With several missing the error names one, and the same one on every run."""
+    with pytest.raises(LogUnavailable, match="does not list R_ANCHOR at reason_v"):
+        log_with(tmp_path, signer, reasons_file(1, ["R_ORACLE_MATCH"]))
+    with pytest.raises(LogUnavailable, match="does not list R_BOOT_TRUNCATED at reason_v"):
+        log_with(tmp_path, signer, reasons_file(1, ["R_ANCHOR", "R_BOOT"]))
+
+
+def test_the_reasons_are_asked_for_before_anything_else_can_fail(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a reasons file lacking `R_HEARTBEAT`, a cadence that is not allowed, an actor
+    that fails its rule, a directory that does not exist and no entropy for the boot id, the
+    error is the reasons one: nothing was checked, read or drawn before it."""
+    import audittrail.log as log_module
+
+    monkeypatch.setattr(log_module, "_ulid", raise_oserror)
+    codes = [c for c in OWN_REASONS if c != "R_HEARTBEAT"]
+    with pytest.raises(LogUnavailable, match="does not list R_HEARTBEAT at reason_v"):
+        Log(
+            tmp_path / "absent",
+            "test",
+            signer,
+            reasons=Reasons.from_bytes(reasons_file(1, codes)),
+            actor="not an actor",
+            template_hash=TEMPLATE,
+            model_id="test-model-1",
+            policy_hash=POLICY,
+            heartbeat_s=0,
+        )
+    assert not (tmp_path / "absent").exists()
+
+
+def test_a_log_is_not_reopened_under_a_reasons_file_that_lacks_one_of_its_own_reasons(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The same refusal on an existing log: no boot record is appended and the file is as
+    it was."""
+    open_log(tmp_path, signer)
+    before = lines_of(tmp_path)
+    codes = [c for c in OWN_REASONS if c != "R_HEARTBEAT"]
+    with pytest.raises(LogUnavailable, match="does not list R_HEARTBEAT at reason_v"):
+        log_with(tmp_path, signer, reasons_file(1, codes))
+    assert lines_of(tmp_path) == before
 
 
 class CountingSigner:
@@ -439,16 +505,18 @@ def log_with(tmp_path: Path, signer: object, file: bytes) -> Log:
 def test_a_record_with_an_unlisted_reason_is_never_given_to_the_signer(
     tmp_path: Path, signer: SoftwareSigner
 ) -> None:
-    """Issue #29: refused before signing at genesis, at a decision, and at a boot on a log.
+    """Issue #29: the signer is asked once per record written and never for a refused one,
+    so no signature over an unlisted reason exists anywhere.
 
-    The signer is asked once per record written and never for a refused one, so no signature
-    over an unlisted reason exists anywhere.
+    The decision is refused by the check before each signature. The two refused openings are
+    refused by the check at open (issue #71) and never reach a signature; this test does not
+    show that the check before each signature covers a boot or a heartbeat.
     """
     counting = CountingSigner()
     with pytest.raises(LogUnavailable):
         log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
     assert counting.calls == 0
-    log = log_with(tmp_path, counting, b"[v=1]\nR_BOOT\nR_ORACLE_MISMATCH\n")
+    log = log_with(tmp_path, counting, reasons_file(1, [*OWN_REASONS, "R_ORACLE_MISMATCH"]))
     assert counting.calls == 1
     with pytest.raises(LogUnavailable):
         log.record(approve())
@@ -461,7 +529,7 @@ def test_a_record_with_an_unlisted_reason_is_never_given_to_the_signer(
         log_with(tmp_path, counting, b"[v=1]\nR_ORACLE_MISMATCH\n")
     assert counting.calls == 2
     assert f.read_bytes() == before
-    log_with(tmp_path, counting, b"[v=1]\nR_BOOT\n")
+    log_with(tmp_path, counting, reasons_file(1, OWN_REASONS))
     assert counting.calls == 3 and len(lines_of(tmp_path)) == 3
 
 
@@ -1368,21 +1436,6 @@ def test_heartbeat_refuses_when_the_disk_head_moved_behind_it(
     with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
         stale.heartbeat()
     assert lines_of(tmp_path) == before
-
-
-def test_a_heartbeat_under_a_reasons_file_without_its_reason_is_refused(
-    tmp_path: Path, signer: SoftwareSigner
-) -> None:
-    """The reasons file is asked for a heartbeat as for any record (issue #29): without
-    `R_HEARTBEAT` in it the heartbeat is `LogUnavailable` and nothing is written, while a
-    decision whose reason is listed still is. Does not show the log refuses to open: it opens."""
-    log = log_with(tmp_path, signer, b"[v=1]\nR_BOOT\nR_ORACLE_MATCH\n")
-    log.record(approve())
-    before = lines_of(tmp_path)
-    with pytest.raises(LogUnavailable, match="not in the reasons file"):
-        log.heartbeat()
-    assert lines_of(tmp_path) == before
-    assert log.record(approve()).entry.seq == 2
 
 
 def test_heartbeats_among_threads_of_decisions_each_carry_what_the_chain_shows(

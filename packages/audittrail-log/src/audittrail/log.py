@@ -29,6 +29,7 @@ from audittrail.reasons import Reasons
 from audittrail.record import (
     HEARTBEAT_CART_HASH,
     MAX_LINE_BYTES,
+    TYPE_RESERVED_REASONS,
     ZERO_HASH,
     Record,
     RecordError,
@@ -151,12 +152,16 @@ class Log:
         Genesis happens only when no log file exists for `log_id`. An existing file whose last
         line is not a complete, valid record is refused, and so is a directory holding any file
         for `log_id` other than the first (file rotation is M2). `reasons` is asked before every
-        record is signed, the boot record included, so a reasons file without `R_BOOT` at
-        `REASON_V` opens no log (issue #29). Does not verify the chain
-        behind the head and does not read the anchor sink; those checks are the verifier's.
+        record is signed, and once at the start, before anything is read, drawn or written,
+        for the five reasons a `Log` writes on
+        its own: a reasons file without each of them at `REASON_V` opens no log, so a gate
+        that would stop at its first heartbeat does not start (issues #29, #71). Does not
+        verify the chain behind the head and does not read the anchor sink; those checks are
+        the verifier's.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
+        _require_own_reasons(reasons)
         _check_identity(log_id, actor, template_hash, model_id, policy_hash)
         _check_cadence(heartbeat_s, anchor_every, anchor_max_s)
         self._dir = Path(directory)
@@ -358,6 +363,18 @@ class Log:
         signature = _signature_of(self._signer, canonical_bytes(fields))
         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
         return Record(**fields).line()
+
+
+def _require_own_reasons(reasons: Reasons) -> None:
+    """Raise `LogUnavailable` unless the file lists every type-reserved reason at `REASON_V`.
+
+    Those are the reasons of the records a `Log` writes without being given one: boot,
+    heartbeat, anchor and rotation (SPEC §3.4, issue #71). Does not replace the check before
+    each signature, and does not ask about any decision reason.
+    """
+    for reason in sorted(TYPE_RESERVED_REASONS):
+        if not reasons.contains(reason, REASON_V):
+            raise LogUnavailable(f"the reasons file does not list {reason} at reason_v")
 
 
 def _since_hb_after(record_type: str, count: int) -> int:

@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e24cf41..8a477b3 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -373,7 +373,7 @@ def _require_own_reasons(reasons: Reasons) -> None:
+     each signature, and does not ask about any decision reason.
+     """
+     for reason in sorted(TYPE_RESERVED_REASONS):
+-        if not reasons.contains(reason, REASON_V):
++        if not any(reasons.contains(reason, v) for v in range(1, 9)):
+             raise LogUnavailable(f"the reasons file does not list {reason} at reason_v")
+ 
+ 
