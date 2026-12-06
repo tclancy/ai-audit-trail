@@ -27,6 +27,7 @@ func (g *generator) positiveVectors() []vector {
 		g.gapAtLimitVector(),
 		g.freshAtLimitVector(),
 		g.leapDayVector(),
+		g.heartbeatAfterRestartVector(),
 	}
 }
 
@@ -149,6 +150,37 @@ func (g *generator) leapDayVector() vector {
 	v := positive("leap-day", c)
 	v.now = "2028-02-29T00:00:00.000Z"
 	return v
+}
+
+// restartedChain is genesis, a decision, a second boot record, and a
+// decision under the second boot id: one decision on each side of the boot
+// record, ready for a heartbeat at seq 4.
+func (g *generator) restartedChain() *chain {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.reboot()
+	f := c.next("decision", decisionFields(true))
+	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return c
+}
+
+// heartbeatAfterRestart appends to restartedChain a heartbeat under the
+// second boot id whose since_hb is count.
+func (g *generator) heartbeatAfterRestart(count int64) *chain {
+	c := g.restartedChain()
+	f := c.next("heartbeat", heartbeatFields(count))
+	f["boot"], f["mono"] = secondBootULID, int64(2_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return c
+}
+
+// heartbeatAfterRestartVector is restartedChain and a heartbeat with since_hb
+// 1: the count starts again at 0 at a boot record, so the decision before the
+// restart is not in it (issue #49).
+func (g *generator) heartbeatAfterRestartVector() vector {
+	return positive("heartbeat-after-restart", g.heartbeatAfterRestart(1))
 }
 
 // rotationChain is genesis, a decision, rotation to gate-test-2 at

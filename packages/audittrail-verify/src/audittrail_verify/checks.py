@@ -255,16 +255,21 @@ def _check_7_heartbeats(
     A `boot` record whose `oracle_ref` is not the hash of the given configuration line
     fails. A record more than `2 × heartbeat_s` after the one before it fails, unless it is
     a `boot` record: then the gap is a `downtime` finding and not a failure (issue #47). A
-    log none of whose records fails is then held to `_stale`. Does not read a clock, does
-    not count heartbeats, does not check `since_hb`, and compares no hash for a file set
-    that holds no `boot` record: its `heartbeat_s` is the line's alone, and such a set has
-    lost its prefix, which is exit 4 already.
+    `heartbeat` whose `since_hb` is not the count `_decisions_counted` gives for it fails
+    (issue #49). A log none of whose records fails is then held to `_stale`. Does not read
+    a clock, does not count heartbeats, and compares no hash for a file set that holds no
+    `boot` record: its `heartbeat_s` is the line's alone, and such a set has lost its
+    prefix, which is exit 4 already.
     """
     limit_us = 2 * config.heartbeat_s * 1_000_000
+    counted = _decisions_counted(records)
     findings: list[dict[str, Any]] = []
     for i, (line, record) in enumerate(zip(lines, records, strict=True)):
         if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
             problem = "boot record does not hash the given boot configuration"
+            return Failure(7, line.file, line.number, problem), findings
+        if counted[i] is not None and record["since_hb"] != counted[i]:
+            problem = "since_hb is not the decisions since the last heartbeat or boot record"
             return Failure(7, line.file, line.number, problem), findings
         gap_us = 0 if i == 0 else _microseconds_between(records[i - 1]["ts"], record["ts"])
         if gap_us <= limit_us:
@@ -274,6 +279,26 @@ def _check_7_heartbeats(
             return Failure(7, line.file, line.number, problem), findings
         findings.append(_downtime(records[i - 1], record, gap_us))
     return _stale(lines[-1], records[-1], limit_us, now), findings
+
+
+def _decisions_counted(records: list[dict[str, Any]]) -> list[int | None]:
+    """For each record, the `since_hb` a `heartbeat` there must carry, or None.
+
+    The count is the `decision` records since the most recent `heartbeat` or `boot` record
+    (SPEC §3.1). None for a record that is not a `heartbeat`, and for a `heartbeat` with no
+    `heartbeat` or `boot` record before it in the files given: the decisions before those
+    files cannot be counted, so that one `heartbeat` is not held to a count. Does not
+    compare anything and does not guess a count from the decisions it can see.
+    """
+    counted: list[int | None] = []
+    count: int | None = None
+    for record in records:
+        counted.append(count if record["type"] == "heartbeat" else None)
+        if record["type"] in ("heartbeat", "boot"):
+            count = 0
+        elif record["type"] == "decision" and count is not None:
+            count += 1
+    return counted
 
 
 def _stale(line: Line, last: dict[str, Any], limit_us: int, now: datetime) -> Failure | None:

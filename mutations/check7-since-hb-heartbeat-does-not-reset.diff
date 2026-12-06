@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index a0ff987..f132e25 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -294,7 +294,7 @@ def _decisions_counted(records: list[dict[str, Any]]) -> list[int | None]:
+     count: int | None = None
+     for record in records:
+         counted.append(count if record["type"] == "heartbeat" else None)
+-        if record["type"] in ("heartbeat", "boot"):
++        if record["type"] == "boot":
+             count = 0
+         elif record["type"] == "decision" and count is not None:
+             count += 1

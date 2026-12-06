@@ -105,6 +105,8 @@ func (g *generator) signedNegatives() []vector {
 		g.bootConfigMismatch(),
 		g.heartbeatGap(),
 		g.stale(),
+		g.sinceHBWrong(),
+		g.sinceHBCountsBeforeBoot(),
 	}
 }
 
@@ -145,6 +147,24 @@ func (g *generator) stale() vector {
 	v := negative("stale", checkHeartbeat, jsonl(c.lines))
 	v.now = c.lastTSPlus(heartbeatLimit + time.Millisecond)
 	return v
+}
+
+// sinceHBWrong is the heartbeat vector with since_hb 2 where one decision
+// was written since the boot record (issue #49).
+func (g *generator) sinceHBWrong() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.add("heartbeat", heartbeatFields(2))
+	return negative("since-hb-wrong", checkHeartbeat, jsonl(c.lines))
+}
+
+// sinceHBCountsBeforeBoot is the heartbeat-after-restart vector with since_hb
+// 2: the heartbeat counts the decision written before the second boot
+// record, which the count does not carry across (issue #49).
+func (g *generator) sinceHBCountsBeforeBoot() vector {
+	c := g.heartbeatAfterRestart(2)
+	return negative("since-hb-counts-before-boot", checkHeartbeat, jsonl(c.lines))
 }
 
 // genesisVariant is a genesis boot record with one field change, re-signed so

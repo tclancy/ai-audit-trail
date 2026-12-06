@@ -121,8 +121,10 @@ func (c *chain) add(typ string, specific map[string]any) []byte {
 	return c.commit(c.next(typ, specific), c.g.keys[c.kid].priv, domainRecord)
 }
 
-// boot appends a boot record (genesis when seq is 0).
+// boot appends a boot record (genesis when seq is 0). The decisions counted
+// for the next heartbeat start again at 0 (SPEC §3.1).
 func (c *chain) boot() []byte {
+	c.sinceHB = 0
 	return c.add("boot", map[string]any{
 		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
 	})
@@ -130,8 +132,10 @@ func (c *chain) boot() []byte {
 
 // reboot appends a boot record under the second boot id with mono back at 0.
 // Later records built with next still carry the first id; the caller sets
-// boot and mono on them.
+// boot and mono on them. The decisions counted for the next heartbeat start
+// again at 0 (SPEC §3.1).
 func (c *chain) reboot() []byte {
+	c.sinceHB = 0
 	return c.add("boot", map[string]any{
 		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
 		"boot": secondBootULID, "mono": int64(0),
@@ -157,11 +161,18 @@ func (c *chain) decision(approve bool) []byte {
 	return c.add("decision", decisionFields(approve))
 }
 
-// heartbeat appends a heartbeat carrying the decisions since the last one.
+// heartbeatFields returns the specific fields of a heartbeat whose since_hb
+// is count. It does not check the count against any chain.
+func heartbeatFields(count int64) map[string]any {
+	return map[string]any{
+		"reason": "R_HEARTBEAT", "cart_hash": hashText("audittrail-heartbeat"), "since_hb": count,
+	}
+}
+
+// heartbeat appends a heartbeat carrying the decisions since the last
+// heartbeat or boot record.
 func (c *chain) heartbeat() []byte {
-	line := c.add("heartbeat", map[string]any{
-		"reason": "R_HEARTBEAT", "cart_hash": hashText("audittrail-heartbeat"), "since_hb": c.sinceHB,
-	})
+	line := c.add("heartbeat", heartbeatFields(c.sinceHB))
 	c.sinceHB = 0
 	return line
 }
