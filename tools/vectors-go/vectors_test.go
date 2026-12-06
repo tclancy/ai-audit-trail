@@ -55,8 +55,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 13 {
-		t.Fatalf("want 13 positive vectors, got %d", len(dirs))
+	if len(dirs) != 15 {
+		t.Fatalf("want 15 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -77,8 +77,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 41 {
-		t.Fatalf("want 41 negative vectors, got %d", len(dirs))
+	if len(dirs) != 42 {
+		t.Fatalf("want 42 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -555,32 +555,39 @@ func sinceHBHolds(objs []map[string]any) bool {
 	return true
 }
 
-// TestSinceHBVectorsDifferOnlyInTheCount pins what the since_hb vectors are:
-// each negative has the record types of its positive twin and a count one
-// higher on its last record, and the restart pair has one decision on each
-// side of the second boot record.
-func TestSinceHBVectorsDifferOnlyInTheCount(t *testing.T) {
+// TestSinceHBVectorsAreWhatTheyClaim pins what the since_hb vectors are: the
+// record types of each, with a rejected decision written as "reject", and
+// the since_hb every heartbeat in it carries. Each negative has the types of
+// its positive twin and another count on its last record.
+func TestSinceHBVectorsAreWhatTheyClaim(t *testing.T) {
 	out := generated(t)
-	shape := func(kind, name string) (string, any) {
-		lines := readLog(t, filepath.Join(out, kind, name))
-		types := make([]string, len(lines))
-		for i, l := range lines {
-			types[i] = parse(t, l)["type"].(string)
+	shape := func(kind, name string) (string, string) {
+		var types, counts []string
+		for _, l := range readLog(t, filepath.Join(out, kind, name)) {
+			o := parse(t, l)
+			typ := o["type"].(string)
+			if typ == "decision" && o["decision"] == "reject" {
+				typ = "reject"
+			}
+			types = append(types, typ)
+			if typ == "heartbeat" {
+				counts = append(counts, o["since_hb"].(json.Number).String())
+			}
 		}
-		return strings.Join(types, " "), parse(t, lines[len(lines)-1])["since_hb"]
+		return strings.Join(types, " "), strings.Join(counts, " ")
 	}
-	for _, c := range []struct {
-		kind, name, types string
-		count             json.Number
-	}{
+	for _, c := range []struct{ kind, name, types, counts string }{
 		{"positive", "heartbeat", "boot decision heartbeat", "1"},
-		{"negative", "since-hb-wrong", "boot decision heartbeat", "2"},
+		{"negative", "since-hb-too-high", "boot decision heartbeat", "2"},
+		{"negative", "since-hb-too-low", "boot decision heartbeat", "0"},
 		{"positive", "heartbeat-after-restart", "boot decision boot decision heartbeat", "1"},
 		{"negative", "since-hb-counts-before-boot", "boot decision boot decision heartbeat", "2"},
+		{"positive", "heartbeat-counts", "boot decision reject heartbeat heartbeat reject heartbeat", "2 0 1"},
+		{"positive", "heartbeat-after-rotation", "boot decision rotation decision heartbeat", "2"},
 	} {
-		types, count := shape(c.kind, c.name)
-		if types != c.types || count != c.count {
-			t.Errorf("%s: types %q since_hb %v", c.name, types, count)
+		types, counts := shape(c.kind, c.name)
+		if types != c.types || counts != c.counts {
+			t.Errorf("%s: types %q since_hb %q", c.name, types, counts)
 		}
 	}
 }

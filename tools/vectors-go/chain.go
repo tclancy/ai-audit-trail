@@ -121,10 +121,8 @@ func (c *chain) add(typ string, specific map[string]any) []byte {
 	return c.commit(c.next(typ, specific), c.g.keys[c.kid].priv, domainRecord)
 }
 
-// boot appends a boot record (genesis when seq is 0). The decisions counted
-// for the next heartbeat start again at 0 (SPEC §3.1).
+// boot appends a boot record (genesis when seq is 0).
 func (c *chain) boot() []byte {
-	c.sinceHB = 0
 	return c.add("boot", map[string]any{
 		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
 	})
