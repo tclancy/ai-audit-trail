@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/cli.py b/packages/audittrail-verify/src/audittrail_verify/cli.py
+index 14c0221..1c28afb 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/cli.py
++++ b/packages/audittrail-verify/src/audittrail_verify/cli.py
+@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
+         boot_config = load_boot_config(Path(args.boot_config))
+         now = _wall_clock() if args.now is None else args.now
+         report = verify([Path(f) for f in args.files], keyring, reasons, boot_config, now)
+-        report["clock"] = "wall" if args.now is None else "now"
++        report["clock"] = "wall"
+         report["now"] = f"{now:%Y-%m-%dT%H:%M:%S}.{now.microsecond // 1000:03d}Z"
+     except SystemExit as e:  # argparse: usage already on stderr
+         report = {"exit": 3, "error": f"usage error ({e.code})"}

@@ -1,0 +1,11 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+index 0bfe404..fe51f47 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
++++ b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+@@ -61,5 +61,5 @@ def parse_boot_config(data: bytes) -> BootConfig:
+         raise BadBootConfig("boot configuration is not the SPEC §3.4 line and a newline")
+     if any(int(number) >= _INT_LIMIT for number in match.groups()):
+         raise BadBootConfig("boot configuration has a number that is not below 2^53")
+-    line_hash = "sha256:" + hashlib.sha256(data[:-1]).hexdigest()
++    line_hash = "sha256:" + hashlib.sha256(data).hexdigest()
+     return BootConfig(line_hash=line_hash, heartbeat_s=int(match.group(1)))

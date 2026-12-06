@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index c41a1aa..8671d38 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -265,7 +265,7 @@ def _check_7_heartbeats(
+         if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
+             problem = "boot record does not hash the given boot configuration"
+             return Failure(7, line.file, line.number, problem), findings
+-        gap_us = 0 if i == 0 else _microseconds_between(records[i - 1], record["ts"])
++        gap_us = 0 if i == 0 else _microseconds_between(records[0], record["ts"])
+         if gap_us <= limit_us:
+             continue
+         if record["type"] != "boot":

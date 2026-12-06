@@ -1,0 +1,15 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/schema.py b/packages/audittrail-verify/src/audittrail_verify/schema.py
+index 1d47ada..e7c3216 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/schema.py
++++ b/packages/audittrail-verify/src/audittrail_verify/schema.py
+@@ -117,10 +117,6 @@ def check_record(obj: dict[str, Any]) -> None:
+         value = obj[name]
+         if type(value) is not str or rule.fullmatch(value) is None:
+             raise NotRecord(f"{name}: not a string matching its rule")
+-    try:
+-        instant_of(obj["ts"])
+-    except ValueError as e:
+-        raise NotRecord("ts: matches the pattern and names no UTC instant") from e
+     for name in INT_FIELDS:
+         value = obj[name]
+         if type(value) is not int or not 0 <= value < _INT_LIMIT:

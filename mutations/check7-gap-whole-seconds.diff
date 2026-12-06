@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index c41a1aa..1b6480b 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -280,7 +280,7 @@ def _check_7_heartbeats(
+ 
+ def _microseconds_between(previous: dict[str, Any], ts: str) -> int:
+     """Whole microseconds from `previous`'s `ts` to `ts`. Negative if `ts` is the earlier."""
+-    return (instant_of(ts) - instant_of(previous["ts"])) // _MICROSECOND
++    return (instant_of(ts) - instant_of(previous["ts"])) // timedelta(seconds=1) * 1_000_000
+ 
+ 
+ def _downtime(previous: dict[str, Any], boot: dict[str, Any], gap_us: int) -> dict[str, Any]:

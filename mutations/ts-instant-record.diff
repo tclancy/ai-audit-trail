@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/record.py b/packages/audittrail-log/src/audittrail/record.py
+index 0527cb4..4536fd1 100644
+--- a/packages/audittrail-log/src/audittrail/record.py
++++ b/packages/audittrail-log/src/audittrail/record.py
+@@ -257,8 +257,6 @@ def validate_string_field(name: str, value: object) -> None:
+     ok = value in rule if isinstance(rule, frozenset) else rule.fullmatch(value) is not None
+     if not ok:
+         raise SchemaError(f"{name}: value does not match its rule")
+-    if name == "ts":
+-        _require_instant(value)
+ 
+ 
+ def instant_of(ts: str) -> datetime:

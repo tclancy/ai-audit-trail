@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index c41a1aa..0605068 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -259,7 +259,7 @@ def _check_7_heartbeats(
+     last record more than `2 × heartbeat_s` before `now` fails as `stale`. Does not read a
+     clock, does not count heartbeats, and does not check `since_hb`.
+     """
+-    limit_us = 2 * config.heartbeat_s * 1_000_000
++    limit_us = config.heartbeat_s * 1_000_000
+     findings: list[dict[str, Any]] = []
+     for i, (line, record) in enumerate(zip(lines, records, strict=True)):
+         if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:

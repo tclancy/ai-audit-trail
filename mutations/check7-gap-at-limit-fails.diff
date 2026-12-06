@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index c41a1aa..34b0be0 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -266,7 +266,7 @@ def _check_7_heartbeats(
+             problem = "boot record does not hash the given boot configuration"
+             return Failure(7, line.file, line.number, problem), findings
+         gap_us = 0 if i == 0 else _microseconds_between(records[i - 1], record["ts"])
+-        if gap_us <= limit_us:
++        if gap_us < limit_us:
+             continue
+         if record["type"] != "boot":
+             problem = "more than 2 x heartbeat_s after the record before it"

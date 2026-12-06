@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index c41a1aa..ad915fa 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -272,7 +272,7 @@ def _check_7_heartbeats(
+             problem = "more than 2 x heartbeat_s after the record before it"
+             return Failure(7, line.file, line.number, problem), findings
+         findings.append(_downtime(records[i - 1], record, gap_us))
+-    if (now - instant_of(records[-1]["ts"])) // _MICROSECOND > limit_us:
++    if (now - instant_of(records[0]["ts"])) // _MICROSECOND > limit_us:
+         problem = "stale: the last record is more than 2 x heartbeat_s before now"
+         return Failure(7, lines[-1].file, lines[-1].number, problem), findings
+     return None, findings
