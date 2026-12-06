@@ -20,6 +20,8 @@ from audittrail_verify.reasons import BadReasons, load_reasons, parse_reasons
 SPEC = Path(__file__).resolve().parents[3] / "spec"
 VECTORS = SPEC / "vectors"
 REASONS = SPEC / "reasons.txt"
+CLOCK = ["--boot-config", str(VECTORS / "boot-config.txt"), "--now", "2026-10-10T00:01:00.000Z"]
+"""The vectors' boot configuration and a clock the approve vector is not stale at."""
 
 
 def records_of(name: str) -> list[dict[str, Any]]:
@@ -208,7 +210,7 @@ def test_check_9_crosses_a_file_boundary_and_names_the_second_file() -> None:
 
 def run(reasons: Path | None, capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, Any]]:
     """Run the CLI on the approve vector with this reasons path, or with no `--reasons` at all."""
-    argv = ["--keyring", str(VECTORS / "keyring.json")]
+    argv = ["--keyring", str(VECTORS / "keyring.json"), *CLOCK]
     if reasons is not None:
         argv += ["--reasons", str(reasons)]
     [log] = sorted((VECTORS / "positive" / "decision-approve").glob("*.jsonl"))
@@ -219,14 +221,14 @@ def run(reasons: Path | None, capsys: pytest.CaptureFixture[str]) -> tuple[int, 
 def test_the_unknown_reason_vector_is_exit_2_at_check_9(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """End to end on a signed log: checks 1–6 pass and check 9 names line 2."""
+    """End to end on a signed log: checks 1–7 pass and check 9 names line 2."""
     [log] = sorted((VECTORS / "negative" / "unknown-reason").glob("*.jsonl"))
-    argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), str(log)]
-    code = main(argv)
+    argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), *CLOCK]
+    code = main([*argv, str(log)])
     report = json.loads(capsys.readouterr().out)
     assert code == 2
     assert report["first_failing_check"] == 9
-    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6]
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 7]
     assert report["failures"][0]["line"] == 2
 
 
@@ -243,12 +245,12 @@ def test_the_unknown_reason_version_vector_is_exit_2_at_check_9(
     assert (decision["type"], decision["decision"]) == ("decision", "reject")
     assert decision["reason"] in load_reasons(REASONS)[genesis["reason_v"]]
     assert decision["reason_v"] not in load_reasons(REASONS)
-    argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), str(log)]
-    code = main(argv)
+    argv = ["--keyring", str(VECTORS / "keyring.json"), "--reasons", str(REASONS), *CLOCK]
+    code = main([*argv, str(log)])
     report = json.loads(capsys.readouterr().out)
     assert code == 2
     assert report["first_failing_check"] == 9
-    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6]
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 7]
     assert report["failures"][0]["line"] == 2
 
 
@@ -301,7 +303,7 @@ def test_a_repeated_option_is_a_usage_error(
     blank.write_bytes(b"\n")
     paths = {"K": str(VECTORS / "keyring.json"), "R": str(REASONS), "BLANK": str(blank)}
     [log] = sorted((VECTORS / "positive" / "decision-approve").glob("*.jsonl"))
-    code = main([*(paths.get(a, a) for a in argv), str(log)])
+    code = main([*(paths.get(a, a) for a in argv), *CLOCK, str(log)])
     report = json.loads(capsys.readouterr().out)
     assert code == 3 and "usage" in report["error"]
 

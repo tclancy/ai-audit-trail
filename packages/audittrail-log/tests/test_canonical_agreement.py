@@ -43,6 +43,7 @@ from audittrail.record import (
     validate_string_field,
 )
 from audittrail_verify import canonical, schema
+from audittrail_verify.bootconfig import load_boot_config
 from audittrail_verify.canonical import NotCanonical, parse_canonical
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
@@ -54,6 +55,9 @@ SPEC = Path(__file__).resolve().parents[3] / "spec"
 VECTORS = SPEC / "vectors"
 KEYRING = load_keyring(VECTORS / "keyring.json")
 REASONS = load_reasons(SPEC / "reasons.txt")
+BOOT_CONFIG = load_boot_config(VECTORS / "boot-config.txt")
+NOW = schema.instant_of("2026-10-10T00:01:00.000Z")
+"""A clock for the verifier's check 7, whose answer this file does not compare."""
 
 EXAMPLES = settings(max_examples=300, derandomize=True, deadline=None, database=None)
 
@@ -257,8 +261,19 @@ def library_admits(name: str, value: str) -> bool:
 
 
 def verifier_admits(name: str, value: str) -> bool:
-    """Whether the verifier's rule for the string field `name` admits `value`."""
-    return schema.STRING_RULES[name].fullmatch(value) is not None
+    """Whether the verifier's rule for the string field `name` admits `value`.
+
+    For `ts` that is its pattern and then `instant_of`, the two steps `check_record` takes.
+    """
+    if schema.STRING_RULES[name].fullmatch(value) is None:
+        return False
+    if name != "ts":
+        return True
+    try:
+        schema.instant_of(value)
+    except ValueError:
+        return False
+    return True
 
 
 def library_check(line: bytes) -> int:
@@ -275,16 +290,17 @@ SCRATCH_LOG = Path(SCRATCH.name) / "test.0000000000000000.jsonl"
 
 
 def verifier_check(line: bytes) -> int:
-    """The first check the verifier fails a one-line log on, with check 5 counted as 0.
+    """The first check the verifier fails a one-line log on, with checks 5 and 7 counted as 0.
 
-    Check 5 is the signature, which the library never checks; check 3 and the prev-hash
-    half of check 4 need a second line and so cannot fire here. Overwrites one scratch file
-    per call; the verifier reads it fresh each time.
+    Check 5 is the signature and check 7 the boot configuration and the log's age, none of
+    which the library checks; check 3 and the prev-hash half of check 4 need a second line
+    and so cannot fire here. Overwrites one scratch file per call; the verifier reads it
+    fresh each time.
     """
     SCRATCH_LOG.write_bytes(line + b"\n")
-    first = verify([SCRATCH_LOG], KEYRING, REASONS)["first_failing_check"]
+    first = verify([SCRATCH_LOG], KEYRING, REASONS, BOOT_CONFIG, NOW)["first_failing_check"]
     assert first != 3, "a one-line log cannot fail check 3"
-    return 0 if first in (None, 5) else int(first)
+    return 0 if first in (None, 5, 7) else int(first)
 
 
 def same_check(obj: dict[str, Any]) -> None:
@@ -331,6 +347,30 @@ def test_every_string_rule_agrees_at_every_length(name: str) -> None:
     for extra in range(0, 301):
         value = base + base[-1] * extra
         assert library_admits(name, value) == verifier_admits(name, value), (name, len(value))
+
+
+def test_both_copies_admit_the_same_ts_at_every_calendar_and_clock_edge() -> None:
+    """Every month 00–13 and day 00–32 in seven years, every hour, minute and second to 61.
+
+    The years are the first and last, the one before the first, a leap year, a common year,
+    a century that is a leap year and one that is not (issue #55). Each value is also put in
+    a record, so `Record.from_line` and `check_record` are held to the same check for it.
+    """
+    dates = [
+        f"{year}-{month:02d}-{day:02d}T00:00:00.000Z"
+        for year in ("0000", "0001", "2000", "2026", "2028", "2100", "9999")
+        for month in range(14)
+        for day in range(33)
+    ]
+    times = [f"2026-10-10T{hour:02d}:00:00.000Z" for hour in range(62)]
+    times += [f"2026-10-10T00:{minute:02d}:00.000Z" for minute in range(62)]
+    times += [f"2026-10-10T00:00:{second:02d}.000Z" for second in range(62)]
+    admitted = 0
+    for ts in [*dates, *times]:
+        assert library_admits("ts", ts) == verifier_admits("ts", ts), ts
+        same_check({**GENESIS, "ts": ts})
+        admitted += library_admits("ts", ts)
+    assert admitted == 365 + 366 + 365 + 366 + 365 + 365 + 24 + 60 + 60
 
 
 # --- one record, one field changed, through both copies -----------------------------

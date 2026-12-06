@@ -16,6 +16,7 @@ COPY packages ./packages
 COPY apps ./apps
 COPY deploy/skeleton-verify.sh ./deploy/skeleton-verify.sh
 COPY deploy/oracle.json ./deploy/oracle.json
+COPY deploy/boot-config.txt ./deploy/boot-config.txt
 COPY spec/reasons.txt ./spec/reasons.txt
 COPY demo ./demo
 RUN uv sync --locked --no-dev --all-packages --no-editable

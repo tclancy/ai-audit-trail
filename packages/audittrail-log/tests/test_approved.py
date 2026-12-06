@@ -521,13 +521,28 @@ def test_rule_6_rejects_a_receipt_dated_further_ahead_than_skew(
     assert from_wire(approve_line, keyring, skew_s=0).entry.seq == 1
 
 
-def test_rule_6_a_ts_that_matches_the_regex_but_is_no_date_is_refused(
-    keyring: Keyring, clock: None, dev: None
+@pytest.mark.parametrize(
+    "ts",
+    [
+        "0000-10-10T00:00:01.000Z",
+        "2026-13-10T00:00:01.000Z",
+        "2026-02-29T00:00:01.000Z",
+        "2026-10-10T24:00:01.000Z",
+        "2026-10-10T00:60:01.000Z",
+        "2026-10-10T00:00:60.000Z",
+    ],
+)
+def test_a_receipt_whose_ts_names_no_instant_is_refused_by_rule_1(
+    keyring: Keyring, clock: None, dev: None, ts: str
 ) -> None:
-    """Month 13 passes the §3.1 regex and the signature; the freshness check still refuses."""
-    line = resigned(vector_lines("positive/decision-approve")[1], ts="2026-13-10T00:00:01.000Z")
-    with pytest.raises(GateError, match="rule 6: ts is not a date"):
-        from_wire(line, keyring)
+    """Signed by the gate's key and matching the §3.1 pattern: the strict parse refuses it.
+
+    Rule 1, before the signature is looked at and before rule 6 subtracts anything (#55).
+    """
+    line = vector_lines("positive/decision-approve")[1]
+    assert from_wire(line, keyring).entry.seq == 1
+    with pytest.raises(GateError, match="rule 1: .*ts: matches the pattern and names no UTC"):
+        from_wire(resigned(line, ts=ts), keyring)
 
 
 # --- rule 7: single use ------------------------------------------------------

@@ -83,7 +83,8 @@ agent() {
 # Stops for nothing: the caller says what it expected, once the log is as it should be.
 verify_log() {
   rc=0
-  report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt "$LOG") || rc=$?
+  report=$(audittrail-verify --keyring /keyring/keyring.json --reasons /app/spec/reasons.txt \
+    --boot-config /app/deploy/boot-config.txt "$LOG") || rc=$?
   printf 'verifier exit %s: %s\n' "$rc" "$report"
 }
 
@@ -129,7 +130,7 @@ disk() {
   verify_log
   expect_exit 4
   want 4 "$report" '"first_failing_check": null'
-  want 4 "$report" '"not_implemented": [7, 8, 10]'
+  want 4 "$report" '"not_implemented": [8, 10]'
 }
 
 agent_oracle_down() {

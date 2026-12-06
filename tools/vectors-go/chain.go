@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/ed25519"
 	"fmt"
+	"time"
 )
 
 // Fixed synthetic values. Nothing here is generated at run time.
@@ -22,6 +23,11 @@ const (
 	modelID        = "test-model-1"
 	rotationSeq    = 2
 	bootConfig     = "heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
+	// otherBootConfig is a configuration the vectors' gate does not run under.
+	otherBootConfig = "heartbeat_s=30;anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
+	// defaultNow is the clock a verifier is given for a vector that sets no
+	// other: inside 2 x heartbeat_s of every record whose ts follows seq.
+	defaultNow = "2026-10-10T00:01:00.000Z"
 	// candidate is the canonical bytes of the Candidate every decision binds to.
 	candidate = `{"account":"acct-0001","amount":100}`
 )
@@ -39,7 +45,9 @@ type chain struct {
 	seq     int64
 	prev    string
 	sinceHB int64
-	lines   [][]byte
+	// wait is how far ts is ahead of the one-second-per-seq default.
+	wait  time.Duration
+	lines [][]byte
 }
 
 // newChain starts an empty log at genesis signed by gate-test-1.
@@ -52,7 +60,7 @@ func (g *generator) newChain() *chain {
 func (c *chain) next(typ string, specific map[string]any) map[string]any {
 	f := map[string]any{
 		"v": 1, "log_id": logID, "type": typ, "seq": c.seq, "boot": bootULID,
-		"ts":            fmt.Sprintf("2026-10-10T00:00:%02d.000Z", c.seq),
+		"ts":            c.ts(),
 		"mono":          c.seq * 1_000_000_000,
 		"request_id":    fmt.Sprintf("01JAR%021d", c.seq),
 		"actor":         gateActor,
@@ -76,6 +84,29 @@ func (c *chain) next(typ string, specific map[string]any) map[string]any {
 	return f
 }
 
+// epoch is the ts of seq 0 in every vector.
+var epoch = time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+
+// tsLayout is the SPEC §3.1 ts form.
+const tsLayout = "2006-01-02T15:04:05.000Z"
+
+// ts is the next record's ts: one second per seq after the epoch, plus
+// every pause so far.
+func (c *chain) ts() string {
+	return epoch.Add(time.Duration(c.seq)*time.Second + c.wait).Format(tsLayout)
+}
+
+// pause moves every later record's ts forward by d. It does not touch mono.
+func (c *chain) pause(d time.Duration) {
+	c.wait += d
+}
+
+// lastTSPlus returns the ts of the last committed record moved forward by d,
+// for a vector's `now`. It panics before the first record.
+func (c *chain) lastTSPlus(d time.Duration) string {
+	return epoch.Add(time.Duration(c.seq-1)*time.Second + c.wait + d).Format(tsLayout)
+}
+
 // commit signs f with priv under domain, appends it, and advances seq/prev.
 func (c *chain) commit(f map[string]any, priv ed25519.PrivateKey, domain []byte) []byte {
 	line := signedLine(f, priv, domain)
@@ -94,6 +125,16 @@ func (c *chain) add(typ string, specific map[string]any) []byte {
 func (c *chain) boot() []byte {
 	return c.add("boot", map[string]any{
 		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
+	})
+}
+
+// reboot appends a boot record under the second boot id with mono back at 0.
+// Later records built with next still carry the first id; the caller sets
+// boot and mono on them.
+func (c *chain) reboot() []byte {
+	return c.add("boot", map[string]any{
+		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
+		"boot": secondBootULID, "mono": int64(0),
 	})
 }
 

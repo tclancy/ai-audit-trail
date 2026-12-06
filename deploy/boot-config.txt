@@ -1,0 +1,1 @@
+heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=0

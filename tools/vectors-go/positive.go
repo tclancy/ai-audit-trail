@@ -2,7 +2,10 @@
 
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // allVectors returns every vector of SPEC §11 in a fixed order.
 func (g *generator) allVectors() []vector {
@@ -20,6 +23,10 @@ func (g *generator) positiveVectors() []vector {
 		g.rotationVector(),
 		g.rotationTwoFilesVector(),
 		g.restartVector(),
+		g.downtimeVector(),
+		g.gapAtLimitVector(),
+		g.freshAtLimitVector(),
+		g.leapDayVector(),
 	}
 }
 
@@ -77,14 +84,71 @@ func (g *generator) restartVector() vector {
 	c := g.newChain()
 	c.boot()
 	c.decision(true)
-	c.add("boot", map[string]any{
-		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
-		"boot": secondBootULID, "mono": int64(0),
-	})
+	c.reboot()
 	f := c.next("decision", decisionFields(true))
 	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	return positive("restart", c)
+}
+
+// heartbeatLimit is 2 x heartbeat_s for bootConfig: the longest two
+// consecutive records may be apart, and the oldest a last record may be.
+const heartbeatLimit = 120 * time.Second
+
+// downtimeVector is genesis, a decision, then a second boot record one hour
+// later and a decision under it. A gap over the limit that ends at a boot
+// record is not a check 7 failure; a verifier reports it as a `downtime`
+// finding (issue #47).
+func (g *generator) downtimeVector() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.pause(time.Hour)
+	c.reboot()
+	f := c.next("decision", decisionFields(true))
+	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	v := positive("downtime", c)
+	v.now = c.lastTSPlus(0)
+	return v
+}
+
+// gapAtLimitVector is genesis, a decision, then a heartbeat whose ts is
+// exactly the limit after the decision's: the longest gap check 7 allows.
+func (g *generator) gapAtLimitVector() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.pause(heartbeatLimit - time.Second)
+	c.heartbeat()
+	v := positive("gap-at-limit", c)
+	v.now = c.lastTSPlus(0)
+	return v
+}
+
+// freshAtLimitVector is genesis and a decision, verified at a `now` exactly
+// the limit after the decision's ts: the oldest log that is not stale.
+func (g *generator) freshAtLimitVector() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(false)
+	v := positive("fresh-at-limit", c)
+	v.now = c.lastTSPlus(heartbeatLimit)
+	return v
+}
+
+// leapDayVector is a genesis boot record dated 29 February of a leap year:
+// a day a ts may name in 2028 and not in 2026 (issue #55).
+func (g *generator) leapDayVector() vector {
+	c := g.newChain()
+	f := c.next("boot", map[string]any{
+		"reason": "R_BOOT", "cart_hash": zeroHash, "oracle_ref": hashText(bootConfig),
+		"ts": "2028-02-29T00:00:00.000Z",
+	})
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	v := positive("leap-day", c)
+	v.now = "2028-02-29T00:00:00.000Z"
+	return v
 }
 
 // rotationChain is genesis, a decision, rotation to gate-test-2 at
@@ -110,7 +174,7 @@ func (g *generator) rotationVector() vector {
 func (g *generator) rotationTwoFilesVector() vector {
 	c := g.rotationChain()
 	split := rotationSeq + 1
-	return vector{kind: "positive", name: "rotation-two-files", lines: c.lines,
+	return vector{kind: "positive", name: "rotation-two-files", lines: c.lines, now: defaultNow,
 		files: map[string][]byte{
 			logFileName(0):            jsonl(c.lines[:split]),
 			logFileName(int64(split)): jsonl(c.lines[split:]),

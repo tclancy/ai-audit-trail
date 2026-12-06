@@ -19,6 +19,8 @@ type vector struct {
 	// vectors list their hashes in vector.hash.
 	lines [][]byte
 	check int // negative only: first SPEC §5 check that fails
+	// now is the clock the verifier is given for this vector (`--now`).
+	now string
 }
 
 // logFileName is the SPEC §3.6 name of the file whose first record is firstSeq.
@@ -38,13 +40,13 @@ func jsonl(lines [][]byte) []byte {
 
 // positive returns a single-file positive vector for the chain's lines.
 func positive(name string, c *chain) vector {
-	return vector{kind: "positive", name: name, lines: c.lines,
+	return vector{kind: "positive", name: name, lines: c.lines, now: defaultNow,
 		files: map[string][]byte{logFileName(0): jsonl(c.lines)}}
 }
 
 // negative returns a single-file negative vector holding raw file bytes.
 func negative(name string, check int, raw []byte) vector {
-	return vector{kind: "negative", name: name, check: check,
+	return vector{kind: "negative", name: name, check: check, now: defaultNow,
 		files: map[string][]byte{logFileName(0): raw}}
 }
 
@@ -60,11 +62,12 @@ func (v vector) sidecar() (string, []byte) {
 	return "vector.hash", []byte(strings.Join(hashes, ""))
 }
 
-// write creates the vector's directory under out and writes its files and sidecar.
+// write creates the vector's directory under out and writes its files, its
+// sidecar and vector.now.
 func (v vector) write(out string) error {
 	dir := filepath.Join(out, v.kind, v.name)
 	name, body := v.sidecar()
-	files := map[string][]byte{name: body}
+	files := map[string][]byte{name: body, "vector.now": []byte(v.now + "\n")}
 	for p, b := range v.files {
 		files[p] = b
 	}
