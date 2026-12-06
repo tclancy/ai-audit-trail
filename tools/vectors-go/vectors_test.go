@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gowebpki/jcs"
 )
@@ -54,8 +55,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 8 {
-		t.Fatalf("want 8 positive vectors, got %d", len(dirs))
+	if len(dirs) != 12 {
+		t.Fatalf("want 12 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -76,8 +77,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 30 {
-		t.Fatalf("want 30 negative vectors, got %d", len(dirs))
+	if len(dirs) != 39 {
+		t.Fatalf("want 39 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -312,6 +313,81 @@ func TestRoundTripsRefusesEveryNumberThatIsNotAnIntegerLiteral(t *testing.T) {
 	}
 }
 
+// TestHeartbeatVectorsBreakOneRuleEach pins what each check 7 vector is: the
+// gap and the age are one millisecond over the limit in the negatives and
+// exactly the limit in the positives, and the mismatch vector's boot record
+// carries the hash of a configuration that is not the one in boot-config.txt.
+func TestHeartbeatVectorsBreakOneRuleEach(t *testing.T) {
+	out := generated(t)
+	instant := func(s string) time.Time {
+		at, err := time.Parse(tsLayout, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	lastGap := func(kind, name string) (time.Duration, time.Duration, string) {
+		dir := filepath.Join(out, kind, name)
+		lines := readLog(t, dir)
+		last := parse(t, lines[len(lines)-1])
+		at := instant(last["ts"].(string))
+		gap := at.Sub(instant(parse(t, lines[len(lines)-2])["ts"].(string)))
+		return gap, vectorNow(t, dir).Sub(at), last["type"].(string)
+	}
+	for _, c := range []struct {
+		kind, name string
+		gap, age   time.Duration
+		last       string
+	}{
+		{"negative", "heartbeat-gap", heartbeatLimit + time.Millisecond, 0, "decision"},
+		{"positive", "gap-at-limit", heartbeatLimit, 0, "heartbeat"},
+		{"negative", "stale", time.Second, heartbeatLimit + time.Millisecond, "decision"},
+		{"positive", "fresh-at-limit", time.Second, heartbeatLimit, "decision"},
+		{"positive", "downtime", time.Second, 0, "decision"},
+	} {
+		gap, age, last := lastGap(c.kind, c.name)
+		if gap != c.gap || age != c.age || last != c.last {
+			t.Errorf("%s: gap %v age %v last %s", c.name, gap, age, last)
+		}
+	}
+	down := readLog(t, filepath.Join(out, "positive", "downtime"))
+	before, boot := parse(t, down[1]), parse(t, down[2])
+	if boot["type"] != "boot" || instant(boot["ts"].(string)).Sub(instant(before["ts"].(string))) != time.Hour+time.Second {
+		t.Error("downtime: the gap before the second boot record is not an hour and a second")
+	}
+	mismatch := parse(t, readLog(t, filepath.Join(out, "negative", "boot-config-mismatch"))[0])
+	config := bootConfigLine(t, out)
+	if config != bootConfig || mismatch["oracle_ref"] != hashText(otherBootConfig) || otherBootConfig == bootConfig {
+		t.Error("boot-config-mismatch: the boot record does not hash the other configuration")
+	}
+}
+
+// TestTSVectorsMatchThePatternAndNameNoInstant pins that each ts negative
+// passes the §3.1 pattern, so only the instant rule can refuse it, and that
+// the leap-day positive is a day the same rule accepts.
+func TestTSVectorsMatchThePatternAndNameNoInstant(t *testing.T) {
+	out := generated(t)
+	names, _ := filepath.Glob(filepath.Join(out, "negative", "ts-*"))
+	bad := 0
+	for _, dir := range names {
+		if filepath.Base(dir) == "ts-decreases" {
+			continue
+		}
+		bad++
+		ts := parse(t, readLog(t, dir)[0])["ts"].(string)
+		if !stringRules["ts"].MatchString(ts) || isInstant(ts) {
+			t.Errorf("%s: %s is not a pattern match that names no instant", filepath.Base(dir), ts)
+		}
+	}
+	if bad != 6 {
+		t.Fatalf("want 6 ts vectors, got %d", bad)
+	}
+	leap := parse(t, readLog(t, filepath.Join(out, "positive", "leap-day"))[0])["ts"].(string)
+	if leap != "2028-02-29T00:00:00.000Z" || !isInstant(leap) {
+		t.Errorf("leap-day: %s", leap)
+	}
+}
+
 func TestNoTwoNegativeVectorsShareLogBytes(t *testing.T) {
 	out := generated(t)
 	seen := map[string]string{}
@@ -395,6 +471,9 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 			return 6
 		}
 	}
+	if !heartbeatsHold(objs, bootConfigLine(t, out), vectorNow(t, dir)) {
+		return 7
+	}
 	sections := reasonSections(t)
 	for _, o := range objs {
 		if !sections[o["reason_v"].(json.Number).String()][o["reason"].(string)] {
@@ -402,6 +481,56 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 		}
 	}
 	return 0
+}
+
+// bootConfigLine reads the generated boot-config.txt without its newline.
+func bootConfigLine(t *testing.T, out string) string {
+	t.Helper()
+	data := string(mustRead(t, filepath.Join(out, "boot-config.txt")))
+	if !strings.HasSuffix(data, "\n") || strings.Count(data, "\n") != 1 {
+		t.Fatalf("boot-config.txt is not one line: %q", data)
+	}
+	return strings.TrimSuffix(data, "\n")
+}
+
+// vectorNow reads the vector's vector.now as an instant.
+func vectorNow(t *testing.T, dir string) time.Time {
+	t.Helper()
+	data := string(mustRead(t, filepath.Join(dir, "vector.now")))
+	now, err := time.Parse(tsLayout+"\n", data)
+	if err != nil {
+		t.Fatalf("%s: bad vector.now %q", dir, data)
+	}
+	return now
+}
+
+// heartbeatsHold is SPEC §5 check 7. heartbeat_s is the first number in the
+// configuration line; every boot record's oracle_ref is that line's hash; no
+// record is more than 2 x heartbeat_s after the one before it unless it is a
+// boot record; and the last record is not more than 2 x heartbeat_s before
+// now. It does not report the gap that ends at a boot record.
+func heartbeatsHold(objs []map[string]any, config string, now time.Time) bool {
+	var heartbeatS int64
+	if _, err := fmt.Sscanf(config, "heartbeat_s=%d;", &heartbeatS); err != nil {
+		return false
+	}
+	limit := 2 * time.Duration(heartbeatS) * time.Second
+	var before time.Time
+	for i, o := range objs {
+		ts, err := time.Parse(tsLayout, o["ts"].(string))
+		if err != nil {
+			return false
+		}
+		if o["type"] == "boot" {
+			if o["oracle_ref"] != hashText(config) {
+				return false
+			}
+		} else if i > 0 && ts.Sub(before) > limit {
+			return false
+		}
+		before = ts
+	}
+	return now.Sub(before) <= limit
 }
 
 // roundTrips is check 1: ASCII only, within the SPEC §3.1 depth and §3.2
@@ -532,6 +661,9 @@ func fieldsValid(o map[string]any) bool {
 			if !isString || !rule.MatchString(n) {
 				return false
 			}
+			if f == "ts" && !isInstant(n) {
+				return false
+			}
 		case json.Number:
 			if _, isString := stringRules[f]; isString {
 				return false
@@ -545,6 +677,15 @@ func fieldsValid(o map[string]any) bool {
 		}
 	}
 	return true
+}
+
+// isInstant says whether a string in the §3.1 ts form names a real UTC
+// instant in years 0001 to 9999: a month, a day of that month in that year,
+// an hour below 24, a minute and a second below 60 (issue #55). time.Parse
+// refuses all of those but year 0000, which is refused here.
+func isInstant(ts string) bool {
+	_, err := time.Parse(tsLayout, ts)
+	return err == nil && !strings.HasPrefix(ts, "0000")
 }
 
 // typeReservedReasons are the codes SPEC §3.4 gives to one non-decision type.

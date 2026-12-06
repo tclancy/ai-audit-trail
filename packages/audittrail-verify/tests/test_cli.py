@@ -1,4 +1,4 @@
-"""The verifier CLI on the committed vectors: checks 1–6 and 9, exits 0/2/3/4 (I3, I4 chain part).
+"""The verifier CLI on the committed vectors: checks 1–7 and 9, exits 0/2/3/4 (I3, I4 chain part).
 
 Every input here is a file under `spec/`, or a copy of one with lines removed or bytes changed
 in a temporary directory. Nothing is produced by `audittrail`, which is never imported.
@@ -15,23 +15,35 @@ from typing import Any
 
 import pytest
 from audittrail_verify import checks
+from audittrail_verify.bootconfig import load_boot_config
 from audittrail_verify.canonical import canonical_bytes, parse_object
 from audittrail_verify.checks import verify
 from audittrail_verify.cli import main
 from audittrail_verify.keyring import load_keyring
 from audittrail_verify.reasons import load_reasons
+from audittrail_verify.schema import instant_of
 
 VECTORS = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 REASONS = VECTORS.parent / "reasons.txt"
+BOOT_CONFIG = VECTORS / "boot-config.txt"
+NOW = "2026-10-10T00:01:00.000Z"
+"""A clock inside `2 × heartbeat_s` of every vector whose `ts` follows `seq`."""
 
 
 def run(
-    files: list[Path], keyring: Path, capsys: pytest.CaptureFixture[str]
+    files: list[Path], keyring: Path, capsys: pytest.CaptureFixture[str], now: str = NOW
 ) -> tuple[int, dict[str, Any]]:
-    """Run the CLI in-process and return (exit code, report)."""
-    code = main(["--keyring", str(keyring), "--reasons", str(REASONS), *map(str, files)])
+    """Run the CLI in-process at the clock `now` and return (exit code, report)."""
+    argv = ["--keyring", str(keyring), "--reasons", str(REASONS)]
+    argv += ["--boot-config", str(BOOT_CONFIG), "--now", now]
+    code = main([*argv, *map(str, files)])
     report = json.loads(capsys.readouterr().out)
     return code, report
+
+
+def now_for(name: str) -> str:
+    """The clock a vector is verified at: its `vector.now`, without the newline."""
+    return (VECTORS / name / "vector.now").read_text(encoding="ascii").removesuffix("\n")
 
 
 def vector_files(name: str) -> list[Path]:
@@ -60,15 +72,17 @@ NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
 def test_every_positive_vector_passes_every_check_run_with_its_hashes_and_exits_4(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Checks 1–6 and 9 pass, the report names them, and the hashes equal vector.hash line for line.
+    """Checks 1–7 and 9 pass, the report names them, and the hashes equal vector.hash line for line.
 
-    Exit is 4, not 0, because checks 7, 8 and 10 have not run (SPEC §5: 0 means all checks ran).
-    It becomes 0 when M2 implements them and `not_implemented` is empty.
+    Each is verified at its own `vector.now`. Exit is 4, not 0, because checks 8 and 10 have
+    not run (SPEC §5: 0 means all checks ran). It becomes 0 when they are implemented and
+    `not_implemented` is empty.
     """
-    code, report = run(vector_files(f"positive/{name}"), keyring_for(f"positive/{name}"), capsys)
+    vector = f"positive/{name}"
+    code, report = run(vector_files(vector), keyring_for(vector), capsys, now_for(vector))
     assert code == 4, report
-    assert report["not_implemented"] == [7, 8, 10]
-    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 9]
+    assert report["not_implemented"] == [8, 10]
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 7, 9]
     assert report["failures"] == []
     assert report["prefix_unverified"] is False
     want = (VECTORS / "positive" / name / "vector.hash").read_text(encoding="ascii").split()
@@ -81,8 +95,9 @@ def test_every_negative_vector_fails_at_its_expected_check(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Exit 2 and `first_failing_check` equal to vector.expect, for every negative vector."""
-    want = expected_check(f"negative/{name}")
-    code, report = run(vector_files(f"negative/{name}"), keyring_for(f"negative/{name}"), capsys)
+    vector = f"negative/{name}"
+    want = expected_check(vector)
+    code, report = run(vector_files(vector), keyring_for(vector), capsys, now_for(vector))
     assert want not in report["not_implemented"]
     assert code == 2, report
     assert report["first_failing_check"] == want
@@ -333,35 +348,40 @@ def test_rotation_record_whose_keyring_does_not_agree_fails_check_5(
 
 GENESIS_LOG = "spec/vectors/positive/genesis-boot/test.0000000000000000.jsonl"
 GOOD = ["--keyring", "spec/vectors/keyring.json", "--reasons", "spec/reasons.txt"]
+GOOD += ["--boot-config", "spec/vectors/boot-config.txt", "--now", NOW]
+WITHOUT_BOOT_CONFIG = [*GOOD[:4], "--now", NOW]
 BAD_INVOCATIONS: dict[str, tuple[list[str], str]] = {
     "nothing": ([], "usage"),
     "keyring-without-a-value": (["--keyring"], "usage"),
     "no-log-file": (GOOD, "usage"),
-    "no-keyring": (["--reasons", "spec/reasons.txt", GENESIS_LOG], "usage"),
-    "no-reasons": (["--keyring", "spec/vectors/keyring.json", GENESIS_LOG], "usage"),
-    "option-from-a-later-check": ([*GOOD, "--now", "2026-10-10T00:00:00Z", GENESIS_LOG], "usage"),
+    "no-keyring": ([*GOOD[2:], GENESIS_LOG], "usage"),
+    "no-reasons": ([*GOOD[:2], *GOOD[4:], GENESIS_LOG], "usage"),
+    "no-boot-config": ([*WITHOUT_BOOT_CONFIG, GENESIS_LOG], "usage"),
+    "option-from-a-later-check": ([*GOOD, "--anchors", "spec/vectors", GENESIS_LOG], "usage"),
     "keyring-missing": (
-        ["--keyring", "/nonexistent/keyring.json", "--reasons", "spec/reasons.txt", GENESIS_LOG],
+        ["--keyring", "/nonexistent/keyring.json", *GOOD[2:], GENESIS_LOG],
         "FileNotFoundError",
     ),
     "reasons-missing": (
-        ["--keyring", "spec/vectors/keyring.json", "--reasons", "/nonexistent.txt", GENESIS_LOG],
+        [*GOOD[:2], "--reasons", "/nonexistent.txt", *GOOD[4:], GENESIS_LOG],
         "FileNotFoundError",
+    ),
+    "boot-config-missing": (
+        [*WITHOUT_BOOT_CONFIG, "--boot-config", "/nonexistent.txt", GENESIS_LOG],
+        "FileNotFoundError",
+    ),
+    "boot-config-is-not-a-boot-config": (
+        [*WITHOUT_BOOT_CONFIG, "--boot-config", "spec/reasons.txt", GENESIS_LOG],
+        "BadBootConfig",
     ),
     "log-missing": ([*GOOD, "/nonexistent.jsonl"], "FileNotFoundError"),
     "log-is-a-directory": ([*GOOD, "spec/vectors/positive/genesis-boot"], "IsADirectoryError"),
     "keyring-is-not-a-keyring": (
-        ["--keyring", "spec/reasons.txt", "--reasons", "spec/reasons.txt", GENESIS_LOG],
+        ["--keyring", "spec/reasons.txt", *GOOD[2:], GENESIS_LOG],
         "BadKeyring",
     ),
     "reasons-is-not-a-reasons-file": (
-        [
-            "--keyring",
-            "spec/vectors/keyring.json",
-            "--reasons",
-            "spec/vectors/keyring.json",
-            GENESIS_LOG,
-        ],
+        [*GOOD[:2], "--reasons", "spec/vectors/keyring.json", *GOOD[4:], GENESIS_LOG],
         "BadReasons",
     ),
 }
@@ -410,7 +430,7 @@ def test_the_installed_command_runs_as_a_subprocess() -> None:
     """`python -m audittrail_verify` exits 4 on a positive vector and 2 on a negative one."""
     files = vector_files("positive/decision-approve")
     cmd = [sys.executable, "-m", "audittrail_verify", "--keyring", str(VECTORS / "keyring.json")]
-    cmd += ["--reasons", str(REASONS)]
+    cmd += ["--reasons", str(REASONS), "--boot-config", str(BOOT_CONFIG), "--now", NOW]
     done = subprocess.run([*cmd, *map(str, files)], capture_output=True, check=False)  # noqa: S603
     assert done.returncode == 4, done.stderr
     assert json.loads(done.stdout)["exit"] == 4
@@ -430,16 +450,17 @@ def test_checks_1_to_5_passing_with_a_check_not_run_exits_4_and_never_0(
     """
     files = vector_files("positive/decision-approve")
     keyring = load_keyring(VECTORS / "keyring.json")
-    report = verify(files, keyring, load_reasons(REASONS))
+    rest = (load_reasons(REASONS), load_boot_config(BOOT_CONFIG), instant_of(NOW))
+    report = verify(files, keyring, *rest)
     assert report["failures"] == []
     assert report["prefix_unverified"] is False
     assert report["not_implemented"] != []
     assert report["exit"] == 4
-    for skipped in [(7,), (10,), (7, 8, 10)]:
+    for skipped in [(8,), (10,), (8, 10)]:
         monkeypatch.setattr(checks, "NOT_IMPLEMENTED", skipped)
-        assert verify(files, keyring, load_reasons(REASONS))["exit"] == 4, skipped
+        assert verify(files, keyring, *rest)["exit"] == 4, skipped
     monkeypatch.setattr(checks, "NOT_IMPLEMENTED", ())
-    report = verify(files, keyring, load_reasons(REASONS))
+    report = verify(files, keyring, *rest)
     assert report["not_implemented"] == []
     assert report["exit"] == 0
 

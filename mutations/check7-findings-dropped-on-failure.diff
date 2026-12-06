@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 12cb94d..491470c 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -84,7 +84,7 @@ def verify(
+         "checks_passed": [c for c in CHECKS_RUN if first is None or c < first],
+         "not_implemented": list(NOT_IMPLEMENTED),
+         "failures": [] if failure is None else [dataclasses.asdict(failure)],
+-        "findings": findings,
++        "findings": findings if failure is None else [],
+         "first_failing_check": first,
+         "prefix_unverified": prefix_unverified,
+         "records": len(records),

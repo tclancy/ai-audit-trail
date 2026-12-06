@@ -52,7 +52,9 @@ def signed_bytes(obj: dict[str, Any]) -> tuple[bytes, bytes]:
 
 def run(files: list[Path], capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     """Run the CLI in-process against the shared keyring; return the report."""
-    code = main(["--keyring", str(SHARED_KEYRING), "--reasons", str(REASONS), *map(str, files)])
+    argv = ["--keyring", str(SHARED_KEYRING), "--reasons", str(REASONS)]
+    argv += ["--boot-config", str(VECTORS / "boot-config.txt"), "--now", "2026-10-10T00:01:00.000Z"]
+    code = main([*argv, *map(str, files)])
     report: dict[str, Any] = json.loads(capsys.readouterr().out)
     assert report["exit"] == code
     return report

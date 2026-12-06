@@ -48,6 +48,9 @@ func generate(out, seedPath string) error {
 	if err := os.WriteFile(filepath.Join(out, "keyring.json"), concat(g.keyring(defaultWindows()), "\n"), 0o644); err != nil {
 		return err
 	}
+	if err := os.WriteFile(filepath.Join(out, "boot-config.txt"), []byte(bootConfig+"\n"), 0o644); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(out, "README.md"), []byte(vectorsReadme), 0o644); err != nil {
 		return err
 	}

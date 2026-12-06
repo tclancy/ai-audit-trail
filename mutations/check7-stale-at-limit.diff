@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 12cb94d..1bc59a1 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -282,7 +282,7 @@ def _stale(line: Line, last: dict[str, Any], limit_us: int, now: datetime) -> Fa
+     Measured in whole microseconds, the resolution of a clock. A `now` earlier than the
+     record is not stale. Does not read a clock and looks at no other record.
+     """
+-    if (now - instant_of(last["ts"])) // _MICROSECOND <= limit_us:
++    if (now - instant_of(last["ts"])) // _MICROSECOND < limit_us:
+         return None
+     problem = "stale: the last record is more than 2 x heartbeat_s before now"
+     return Failure(7, line.file, line.number, problem)

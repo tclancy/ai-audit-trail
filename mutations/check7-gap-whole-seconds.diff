@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 12cb94d..08fced8 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -290,7 +290,7 @@ def _stale(line: Line, last: dict[str, Any], limit_us: int, now: datetime) -> Fa
+ 
+ def _microseconds_between(earlier_ts: str, later_ts: str) -> int:
+     """Whole microseconds from one `ts` to another. Negative if the second is the earlier."""
+-    return (instant_of(later_ts) - instant_of(earlier_ts)) // _MICROSECOND
++    return (instant_of(later_ts) - instant_of(earlier_ts)) // timedelta(seconds=1) * 1_000_000
+ 
+ 
+ def _downtime(previous: dict[str, Any], boot: dict[str, Any], gap_us: int) -> dict[str, Any]:

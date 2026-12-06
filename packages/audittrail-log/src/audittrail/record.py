@@ -15,6 +15,7 @@ import decimal
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from typing import Any, ClassVar, NoReturn
 
 ZERO_HASH = "sha256:" + "0" * 64
@@ -246,8 +247,9 @@ MAX_LINE_BYTES = _max_line_bytes()
 def validate_string_field(name: str, value: object) -> None:
     """Raise `SchemaError` unless `value` is a `str` matching STRING_RULES[name] exactly.
 
-    `name` must be a STRING_RULES key; anything else is a `KeyError`, a programming error.
-    Does not check integer fields and never returns a cleaned-up value.
+    A `ts` must also name a real UTC instant (issue #55). `name` must be a STRING_RULES key;
+    anything else is a `KeyError`, a programming error. Does not check integer fields and
+    never returns a cleaned-up value.
     """
     rule = STRING_RULES[name]
     if type(value) is not str:
@@ -255,6 +257,35 @@ def validate_string_field(name: str, value: object) -> None:
     ok = value in rule if isinstance(rule, frozenset) else rule.fullmatch(value) is not None
     if not ok:
         raise SchemaError(f"{name}: value does not match its rule")
+    if name == "ts":
+        _require_instant(value)
+
+
+def instant_of(ts: str) -> datetime:
+    """Return the UTC instant that a string matching the §3.1 `ts` pattern names.
+
+    Raises `ValueError` if it names none: year 0000, a month outside 01–12, a day that month
+    does not have in that year, hour 24 or more, minute or second 60 or more (issue #55).
+    Does not check the pattern; the caller has. Does not accept a leap second.
+    """
+    return datetime(
+        int(ts[0:4]),
+        int(ts[5:7]),
+        int(ts[8:10]),
+        int(ts[11:13]),
+        int(ts[14:16]),
+        int(ts[17:19]),
+        int(ts[20:23]) * 1000,
+        tzinfo=UTC,
+    )
+
+
+def _require_instant(ts: str) -> None:
+    """Raise `SchemaError` if a pattern-matching `ts` names no UTC instant. Returns nothing."""
+    try:
+        instant_of(ts)
+    except ValueError as e:
+        raise SchemaError("ts: matches the pattern and names no UTC instant") from e
 
 
 def _validate_strings(record: Record) -> None:

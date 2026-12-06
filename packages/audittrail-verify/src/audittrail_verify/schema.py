@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 ZERO_HASH = "sha256:" + "0" * 64
@@ -85,6 +86,25 @@ TYPE_RESERVED_REASONS: frozenset[str] = frozenset(
 """SPEC §3.4: the reasons that belong to one non-decision type. A decision never carries one."""
 
 
+def instant_of(ts: str) -> datetime:
+    """Return the UTC instant that a string matching the §3.1 `ts` pattern names.
+
+    Raises `ValueError` if it names none: year 0000, a month outside 01–12, a day that month
+    does not have in that year, hour 24 or more, minute or second 60 or more (issue #55).
+    Does not check the pattern; the caller has. Does not accept a leap second.
+    """
+    return datetime(
+        int(ts[0:4]),
+        int(ts[5:7]),
+        int(ts[8:10]),
+        int(ts[11:13]),
+        int(ts[14:16]),
+        int(ts[17:19]),
+        int(ts[20:23]) * 1000,
+        tzinfo=UTC,
+    )
+
+
 class NotRecord(ValueError):
     """Check 2: wrong field set, a value outside its rule, or a §3.4 per-type value. Not chain."""
 
@@ -97,6 +117,10 @@ def check_record(obj: dict[str, Any]) -> None:
         value = obj[name]
         if type(value) is not str or rule.fullmatch(value) is None:
             raise NotRecord(f"{name}: not a string matching its rule")
+    try:
+        instant_of(obj["ts"])
+    except ValueError as e:
+        raise NotRecord("ts: matches the pattern and names no UTC instant") from e
     for name in INT_FIELDS:
         value = obj[name]
         if type(value) is not int or not 0 <= value < _INT_LIMIT:

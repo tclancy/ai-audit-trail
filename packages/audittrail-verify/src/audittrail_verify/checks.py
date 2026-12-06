@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""SPEC §5 checks 1–6 and 9 over an ordered file set, producing the report the CLI prints.
+"""SPEC §5 checks 1–7 and 9 over an ordered file set, producing the report the CLI prints.
 
 Checks run in order and each stops at its first failure, since a later check on a line that
 failed an earlier one means nothing and a report is about the first thing wrong;
 `first_failing_check` is therefore what a negative vector's `vector.expect` names. Not here:
-checks 7, 8 and 10 (M2 and later), which the report lists under `not_implemented` so nobody
+checks 8 and 10 (M3 and later), which the report lists under `not_implemented` so nobody
 mistakes them for passed, and which hold the exit at 4 until they run (SPEC §5).
 """
 
@@ -13,19 +13,22 @@ from __future__ import annotations
 import base64
 import dataclasses
 import hashlib
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 
+from audittrail_verify.bootconfig import BootConfig
 from audittrail_verify.canonical import NotCanonical, canonical_bytes, parse_canonical
 from audittrail_verify.keyring import Keyring
 from audittrail_verify.reasons import Reasons
-from audittrail_verify.schema import ZERO_HASH, NotRecord, check_record
+from audittrail_verify.schema import ZERO_HASH, NotRecord, check_record, instant_of
 
 DOMAIN_RECORD = b"ai-audit-trail/v1/record\x00"
-CHECKS_RUN = (1, 2, 3, 4, 5, 6, 9)
-NOT_IMPLEMENTED = (7, 8, 10)
+CHECKS_RUN = (1, 2, 3, 4, 5, 6, 7, 9)
+NOT_IMPLEMENTED = (8, 10)
+_MICROSECOND = timedelta(microseconds=1)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -47,13 +50,16 @@ class Failure:
     message: str
 
 
-def verify(files: list[Path], keyring: Keyring, reasons: Reasons) -> dict[str, Any]:
-    """Run checks 1–6 and 9 over `files` in the order given and return the report as a dict.
+def verify(
+    files: list[Path], keyring: Keyring, reasons: Reasons, boot_config: BootConfig, now: datetime
+) -> dict[str, Any]:
+    """Run checks 1–7 and 9 over `files` in the order given and return the report as a dict.
 
     `exit` is 2 if a check failed, else 4 if the first record is not seq 0 (the prefix is
     unverified) or any check is listed in `not_implemented`, else 0. Never 0 while a check
-    is skipped. Does not sort or deduplicate the files, does not read the sink, and does not
-    apply checks 7, 8 or 10.
+    is skipped. `findings` lists what check 7 reports without failing. `now` is an aware UTC
+    time and is the only clock used. Does not read a clock, does not sort or deduplicate the
+    files, does not read the sink, and does not apply checks 8 or 10.
     """
     lines, records, failure = _check_1_read_canonical(files)
     if failure is None:
@@ -67,6 +73,9 @@ def verify(files: list[Path], keyring: Keyring, reasons: Reasons) -> dict[str, A
         failure = _check_5_signatures(lines, records, keyring)
     if failure is None:
         failure = _check_6_clocks(lines, records)
+    findings: list[dict[str, Any]] = []
+    if failure is None:
+        failure, findings = _check_7_heartbeats(lines, records, boot_config, now)
     if failure is None:
         failure = _check_9_reasons(lines, records, reasons)
     first = None if failure is None else failure.check
@@ -75,6 +84,7 @@ def verify(files: list[Path], keyring: Keyring, reasons: Reasons) -> dict[str, A
         "checks_passed": [c for c in CHECKS_RUN if first is None or c < first],
         "not_implemented": list(NOT_IMPLEMENTED),
         "failures": [] if failure is None else [dataclasses.asdict(failure)],
+        "findings": findings,
         "first_failing_check": first,
         "prefix_unverified": prefix_unverified,
         "records": len(records),
@@ -214,9 +224,9 @@ def _check_6_clocks(lines: list[Line], records: list[dict[str, Any]]) -> Failure
 
     `boot` may differ from the previous record's only on a `boot` record; `mono` never falls
     while `boot` stays the same; `ts` never falls at all. `ts` is compared as text, which
-    orders the fixed-width §3.1 pattern as time. Does not require a `boot` record to change
-    `boot`, does not compare `mono` across a change of `boot`, and does not look at how far
-    apart two records are (check 7).
+    orders the fixed-width §3.1 pattern as time, check 2 having refused any that names no
+    instant. Does not require a `boot` record to change `boot`, does not compare `mono`
+    across a change of `boot`, and does not look at how far apart two records are (check 7).
     """
     for i in range(1, len(records)):
         problem = _clock_problem(records[i - 1], records[i])
@@ -235,6 +245,65 @@ def _clock_problem(previous: dict[str, Any], record: dict[str, Any]) -> str | No
     if record["ts"] < previous["ts"]:
         return "ts decreased"
     return None
+
+
+def _check_7_heartbeats(
+    lines: list[Line], records: list[dict[str, Any]], config: BootConfig, now: datetime
+) -> tuple[Failure | None, list[dict[str, Any]]]:
+    """First record that breaks SPEC §5 check 7, and the downtime found before it.
+
+    A `boot` record whose `oracle_ref` is not the hash of the given configuration line
+    fails. A record more than `2 × heartbeat_s` after the one before it fails, unless it is
+    a `boot` record: then the gap is a `downtime` finding and not a failure (issue #47). A
+    log none of whose records fails is then held to `_stale`. Does not read a clock, does
+    not count heartbeats, does not check `since_hb`, and compares no hash for a file set
+    that holds no `boot` record: its `heartbeat_s` is the line's alone, and such a set has
+    lost its prefix, which is exit 4 already.
+    """
+    limit_us = 2 * config.heartbeat_s * 1_000_000
+    findings: list[dict[str, Any]] = []
+    for i, (line, record) in enumerate(zip(lines, records, strict=True)):
+        if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
+            problem = "boot record does not hash the given boot configuration"
+            return Failure(7, line.file, line.number, problem), findings
+        gap_us = 0 if i == 0 else _microseconds_between(records[i - 1]["ts"], record["ts"])
+        if gap_us <= limit_us:
+            continue
+        if record["type"] != "boot":
+            problem = "more than 2 x heartbeat_s after the record before it"
+            return Failure(7, line.file, line.number, problem), findings
+        findings.append(_downtime(records[i - 1], record, gap_us))
+    return _stale(lines[-1], records[-1], limit_us, now), findings
+
+
+def _stale(line: Line, last: dict[str, Any], limit_us: int, now: datetime) -> Failure | None:
+    """Return the `stale` failure if the last record is more than the limit before `now`.
+
+    Measured in whole microseconds, the resolution of a clock. A `now` earlier than the
+    record is not stale. Does not read a clock and looks at no other record.
+    """
+    if (now - instant_of(last["ts"])) // _MICROSECOND <= limit_us:
+        return None
+    problem = "stale: the last record is more than 2 x heartbeat_s before now"
+    return Failure(7, line.file, line.number, problem)
+
+
+def _microseconds_between(earlier_ts: str, later_ts: str) -> int:
+    """Whole microseconds from one `ts` to another. Negative if the second is the earlier."""
+    return (instant_of(later_ts) - instant_of(earlier_ts)) // _MICROSECOND
+
+
+def _downtime(previous: dict[str, Any], boot: dict[str, Any], gap_us: int) -> dict[str, Any]:
+    """Build the finding for a gap that ends at a `boot` record: both `seq` values, its length.
+
+    The length is in whole milliseconds, which is all a `ts` holds. Does not judge the gap.
+    """
+    return {
+        "kind": "downtime",
+        "seq_before": previous["seq"],
+        "seq_boot": boot["seq"],
+        "duration_ms": gap_us // 1000,
+    }
 
 
 def _check_9_reasons(

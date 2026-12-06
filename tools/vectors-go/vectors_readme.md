@@ -15,12 +15,13 @@ Each vector directory holds:
 
 - one or more log files named `test.<first_seq:016d>.jsonl` (SPEC §3.6), in seq order by name. Every log starts at seq 0.
 - `keyring.json` only when the vector needs its own keyring (rotation vectors). Otherwise use `../../keyring.json`.
+- `vector.now` — the clock to verify the vector at, in the SPEC §3.1 `ts` form: pass it as `--now`. A fixed-date log is stale against the wall clock (SPEC §5, check 7).
 - exactly one sidecar:
   - `vector.hash` (positive) — one `sha256:<hex>` per record, in log order across files.
   - `vector.expect` (negative) — `check=<N> exit=2`, where N is the **first** check in SPEC §5 order that fails. Some negatives would also fail later checks.
 - the `anchor` vector also holds `submission.json` (anchor domain, signed by `gate-test-1`) and `anchors/test/<seq:016d>.json`, the sink receipt (anchor-receipt domain, signed by `sink-test-1`), laid out as the sink's object keys (SPEC §3.7).
 
-At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1) and this file. The reasons file is `spec/reasons.txt`.
+At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1), `boot-config.txt` (the one configuration line every vector's `boot` records hash, except the `boot-config-mismatch` vector's; pass it as `--boot-config`) and this file. The reasons file is `spec/reasons.txt`.
 
 ## Byte rules
 

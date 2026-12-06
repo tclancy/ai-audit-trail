@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"strings"
+	"time"
 )
 
 // SPEC §5 check numbers recorded in vector.expect.
@@ -14,6 +15,7 @@ const (
 	checkPrev      = 4
 	checkSig       = 5
 	checkClocks    = 6
+	checkHeartbeat = 7
 	checkReason    = 9
 )
 
@@ -94,7 +96,55 @@ func (g *generator) signedNegatives() []vector {
 		g.clockVariant("boot-id-changes-at-decision", func(f map[string]any) { f["boot"] = secondBootULID }),
 		g.clockVariant("mono-decreases", func(f map[string]any) { f["mono"] = int64(999_999_999) }),
 		g.clockVariant("ts-decreases", func(f map[string]any) { f["ts"] = "2026-10-10T00:00:00.999Z" }),
+		g.tsVariant("ts-year-0000", "0000-10-10T00:00:00.000Z"),
+		g.tsVariant("ts-month-13", "2026-13-10T00:00:00.000Z"),
+		g.tsVariant("ts-day-29-february", "2026-02-29T00:00:00.000Z"),
+		g.tsVariant("ts-hour-24", "2026-10-10T24:00:00.000Z"),
+		g.tsVariant("ts-minute-60", "2026-10-10T00:60:00.000Z"),
+		g.tsVariant("ts-second-60", "2026-10-10T23:59:60.000Z"),
+		g.bootConfigMismatch(),
+		g.heartbeatGap(),
+		g.stale(),
 	}
+}
+
+// tsVariant is a genesis boot record whose ts matches the §3.1 pattern and
+// names no instant, signed so the signature is valid (issue #55).
+func (g *generator) tsVariant(name, ts string) vector {
+	return g.genesisVariant(name, checkSchema, func(f map[string]any) { f["ts"] = ts })
+}
+
+// bootConfigMismatch is a genesis boot record whose oracle_ref is the hash of
+// a configuration other than the one in boot-config.txt (issue #73).
+func (g *generator) bootConfigMismatch() vector {
+	return g.genesisVariant("boot-config-mismatch", checkHeartbeat, func(f map[string]any) {
+		f["oracle_ref"] = hashText(otherBootConfig)
+	})
+}
+
+// heartbeatGap is genesis, a decision, then a decision one millisecond more
+// than the limit later, with no heartbeat and no boot record between.
+func (g *generator) heartbeatGap() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.pause(heartbeatLimit - time.Second + time.Millisecond)
+	c.decision(true)
+	v := negative("heartbeat-gap", checkHeartbeat, jsonl(c.lines))
+	v.now = c.lastTSPlus(0)
+	return v
+}
+
+// stale is genesis and two rejecting decisions, verified at a `now` one
+// millisecond more than the limit after the last one's ts. The log is sound; only its age fails.
+func (g *generator) stale() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(false)
+	c.decision(false)
+	v := negative("stale", checkHeartbeat, jsonl(c.lines))
+	v.now = c.lastTSPlus(heartbeatLimit + time.Millisecond)
+	return v
 }
 
 // genesisVariant is a genesis boot record with one field change, re-signed so

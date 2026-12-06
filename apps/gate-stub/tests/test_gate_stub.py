@@ -12,7 +12,9 @@ import os
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import gate_stub
 import pytest
@@ -20,6 +22,7 @@ from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
 from audittrail.reasons import ReasonsError
 from audittrail.record import ZERO_HASH, Record, canonical_bytes
+from audittrail_verify.bootconfig import load_boot_config
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
 from audittrail_verify.reasons import load_reasons
@@ -35,6 +38,8 @@ from gate_stub import (
 
 ORACLE_FILE = b'{"acct-1":100}\n'
 REASONS = Path(__file__).resolve().parents[3] / "spec" / "reasons.txt"
+BOOT_CONFIG = Path(__file__).resolve().parents[3] / "deploy" / "boot-config.txt"
+"""The configuration line the compose files hand the verifier (SPEC §5 check 7, issue #73)."""
 """The oracle file the tests start from: one canonical line, account to allowed amount."""
 
 
@@ -140,6 +145,18 @@ def test_a_non_canonical_cart_is_rejected_as_a_parse_failure(gate: Gate, body: b
     assert record.oracle_ref == ZERO_HASH
 
 
+def verified(files: list[Path], tmp_path: Path) -> dict[str, Any]:
+    """The verifier's report on `files`, under the gate's keyring, the committed deploy
+    configuration and the wall clock. Runs every check the verifier has."""
+    return verify(
+        files,
+        load_keyring(tmp_path / "keyring.json"),
+        load_reasons(REASONS),
+        load_boot_config(BOOT_CONFIG),
+        datetime.now(UTC),
+    )
+
+
 def test_every_decision_is_on_disk_and_the_verifier_accepts_the_log(
     gate: Gate, tmp_path: Path
 ) -> None:
@@ -147,10 +164,26 @@ def test_every_decision_is_on_disk_and_the_verifier_accepts_the_log(
     for body in (cart("acct-1", 100), cart("acct-1", 5), b"junk"):
         gate.decide(body)
     [log] = sorted((tmp_path / "log").glob("*.jsonl"))
-    report = verify([log], load_keyring(tmp_path / "keyring.json"), load_reasons(REASONS))
+    report = verified([log], tmp_path)
     assert report["first_failing_check"] is None
     assert report["records"] == 4
     assert report["prefix_unverified"] is False
+
+
+def test_the_gate_boots_under_the_configuration_the_deploy_directory_commits(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """`deploy/boot-config.txt` hashes to the stub's boot record and names its cadence.
+
+    The file is the operator's copy of what the gate should be running; a stub whose
+    cadence changes without it fails here and in `make skeleton`.
+    """
+    [log] = sorted((tmp_path / "log").glob("*.jsonl"))
+    boot = Record.from_line(log.read_bytes().split(b"\n")[0])
+    config = load_boot_config(BOOT_CONFIG)
+    assert boot.type == "boot"
+    assert boot.oracle_ref == config.line_hash
+    assert config.heartbeat_s == HEARTBEAT_S
 
 
 def test_the_keyring_file_is_one_canonical_line_for_the_gate_key(
@@ -356,11 +389,7 @@ def test_a_missing_oracle_file_is_a_logged_reject(gate: Gate, tmp_path: Path) ->
     """Oracle down: the cart that matched a moment ago is rejected, and the reject is on disk."""
     (tmp_path / "oracle.json").unlink()
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
-    report = verify(
-        sorted((tmp_path / "log").glob("*.jsonl")),
-        load_keyring(tmp_path / "keyring.json"),
-        load_reasons(REASONS),
-    )
+    report = verified(sorted((tmp_path / "log").glob("*.jsonl")), tmp_path)
     assert report["first_failing_check"] is None and report["records"] == 2
 
 
@@ -601,7 +630,7 @@ def test_a_heartbeat_carries_the_decisions_since_the_last_and_the_verifier_accep
         ("decision", 0),
         ("heartbeat", 1),
     ]
-    report = verify([log], load_keyring(tmp_path / "keyring.json"), load_reasons(REASONS))
+    report = verified([log], tmp_path)
     assert report["first_failing_check"] is None
     assert report["records"] == 6
 

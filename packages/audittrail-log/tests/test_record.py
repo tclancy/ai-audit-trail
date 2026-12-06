@@ -10,6 +10,7 @@ import copy
 import dataclasses
 import re
 import typing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,9 @@ from audittrail.record import (
     RecordError,
     SchemaError,
     canonical_bytes,
+    instant_of,
     nesting_depth,
+    validate_string_field,
 )
 
 
@@ -490,6 +493,55 @@ def test_near_miss_values_are_rejected_per_field(vectors_dir: Path, field: str, 
     change: dict[str, Any] = {field: bad}
     with pytest.raises(SchemaError):
         dataclasses.replace(approve_decision(vectors_dir), **change)
+
+
+NOT_INSTANTS = [
+    "0000-10-10T00:00:00.000Z",
+    "2026-00-10T00:00:00.000Z",
+    "2026-13-10T00:00:00.000Z",
+    "2026-10-00T00:00:00.000Z",
+    "2026-04-31T00:00:00.000Z",
+    "2026-02-29T00:00:00.000Z",
+    "2100-02-29T00:00:00.000Z",
+    "2026-10-10T24:00:00.000Z",
+    "2026-10-10T00:60:00.000Z",
+    "2026-10-10T23:59:60.000Z",
+    "9999-99-99T99:99:99.999Z",
+]
+
+
+@pytest.mark.parametrize("ts", NOT_INSTANTS)
+def test_a_ts_that_matches_the_pattern_and_names_no_instant_is_rejected(
+    vectors_dir: Path, ts: str
+) -> None:
+    """Each passes the §3.1 pattern, so only the instant rule can be what refuses it (#55)."""
+    assert STRING_RULES["ts"].fullmatch(ts) is not None  # type: ignore[union-attr]
+    with pytest.raises(SchemaError, match="ts: matches the pattern and names no UTC instant"):
+        dataclasses.replace(approve_decision(vectors_dir), ts=ts)
+    with pytest.raises(SchemaError, match="names no UTC instant"):
+        validate_string_field("ts", ts)
+
+
+@pytest.mark.parametrize(
+    "ts",
+    [
+        "0001-01-01T00:00:00.000Z",
+        "2028-02-29T00:00:00.000Z",
+        "2000-02-29T23:59:59.999Z",
+        "9999-12-31T23:59:59.999Z",
+    ],
+)
+def test_a_ts_at_the_edge_of_what_is_an_instant_is_accepted(vectors_dir: Path, ts: str) -> None:
+    """The first and last instants and two leap days build a record and parse back."""
+    record = dataclasses.replace(approve_decision(vectors_dir), ts=ts)
+    assert record.ts == ts
+    validate_string_field("ts", ts)
+
+
+def test_instant_of_reads_every_part_of_a_ts() -> None:
+    """Seven different numbers in, the same seven out, in UTC."""
+    when = instant_of("2027-03-04T05:06:07.089Z")
+    assert when == datetime(2027, 3, 4, 5, 6, 7, 89_000, tzinfo=UTC)
 
 
 def test_field_rules_cover_every_regex_field() -> None:
