@@ -1,14 +1,14 @@
 diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
-index 12cb94d..cb965be 100644
+index a0ff987..320cabb 100644
 --- a/packages/audittrail-verify/src/audittrail_verify/checks.py
 +++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
-@@ -263,9 +263,6 @@ def _check_7_heartbeats(
-     limit_us = 2 * config.heartbeat_s * 1_000_000
+@@ -265,9 +265,6 @@ def _check_7_heartbeats(
+     counted = _decisions_counted(records)
      findings: list[dict[str, Any]] = []
      for i, (line, record) in enumerate(zip(lines, records, strict=True)):
 -        if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
 -            problem = "boot record does not hash the given boot configuration"
 -            return Failure(7, line.file, line.number, problem), findings
-         gap_us = 0 if i == 0 else _microseconds_between(records[i - 1]["ts"], record["ts"])
-         if gap_us <= limit_us:
-             continue
+         if counted[i] is not None and record["since_hb"] != counted[i]:
+             problem = "since_hb is not the decisions since the last heartbeat or boot record"
+             return Failure(7, line.file, line.number, problem), findings

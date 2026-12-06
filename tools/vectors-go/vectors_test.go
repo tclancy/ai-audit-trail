@@ -55,8 +55,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 12 {
-		t.Fatalf("want 12 positive vectors, got %d", len(dirs))
+	if len(dirs) != 15 {
+		t.Fatalf("want 15 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -77,8 +77,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 39 {
-		t.Fatalf("want 39 negative vectors, got %d", len(dirs))
+	if len(dirs) != 42 {
+		t.Fatalf("want 42 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -471,7 +471,7 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 			return 6
 		}
 	}
-	if !heartbeatsHold(objs, bootConfigLine(t, out), vectorNow(t, dir)) {
+	if !heartbeatsHold(objs, bootConfigLine(t, out), vectorNow(t, dir)) || !sinceHBHolds(objs) {
 		return 7
 	}
 	sections := reasonSections(t)
@@ -531,6 +531,65 @@ func heartbeatsHold(objs []map[string]any, config string, now time.Time) bool {
 		before = ts
 	}
 	return now.Sub(before) <= limit
+}
+
+// sinceHBHolds is the since_hb rule of SPEC §5 check 7: every heartbeat
+// carries the number of decision records since the most recent heartbeat or
+// boot record. Every vector starts at seq 0 with a boot record, so there is
+// always one to count from; it does not handle a log that starts later.
+func sinceHBHolds(objs []map[string]any) bool {
+	decisions := 0
+	for _, o := range objs {
+		switch o["type"] {
+		case "boot":
+			decisions = 0
+		case "decision":
+			decisions++
+		case "heartbeat":
+			if o["since_hb"] != json.Number(fmt.Sprint(decisions)) {
+				return false
+			}
+			decisions = 0
+		}
+	}
+	return true
+}
+
+// TestSinceHBVectorsAreWhatTheyClaim pins what the since_hb vectors are: the
+// record types of each, with a rejected decision written as "reject", and
+// the since_hb every heartbeat in it carries. Each negative has the types of
+// its positive twin and another count on its last record.
+func TestSinceHBVectorsAreWhatTheyClaim(t *testing.T) {
+	out := generated(t)
+	shape := func(kind, name string) (string, string) {
+		var types, counts []string
+		for _, l := range readLog(t, filepath.Join(out, kind, name)) {
+			o := parse(t, l)
+			typ := o["type"].(string)
+			if typ == "decision" && o["decision"] == "reject" {
+				typ = "reject"
+			}
+			types = append(types, typ)
+			if typ == "heartbeat" {
+				counts = append(counts, o["since_hb"].(json.Number).String())
+			}
+		}
+		return strings.Join(types, " "), strings.Join(counts, " ")
+	}
+	for _, c := range []struct{ kind, name, types, counts string }{
+		{"positive", "heartbeat", "boot decision heartbeat", "1"},
+		{"negative", "since-hb-too-high", "boot decision heartbeat", "2"},
+		{"negative", "since-hb-too-low", "boot decision heartbeat", "0"},
+		{"positive", "heartbeat-after-restart", "boot decision boot decision heartbeat", "1"},
+		{"negative", "since-hb-counts-before-boot", "boot decision boot decision heartbeat", "2"},
+		{"positive", "heartbeat-counts", "boot decision reject heartbeat heartbeat reject heartbeat", "2 0 1"},
+		{"positive", "heartbeat-after-rotation", "boot decision rotation decision heartbeat", "2"},
+	} {
+		types, counts := shape(c.kind, c.name)
+		if types != c.types || counts != c.counts {
+			t.Errorf("%s: types %q since_hb %q", c.name, types, counts)
+		}
+	}
 }
 
 // roundTrips is check 1: ASCII only, within the SPEC §3.1 depth and §3.2

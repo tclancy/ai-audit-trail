@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
-index 12cb94d..9c58688 100644
+index a0ff987..13b2516 100644
 --- a/packages/audittrail-verify/src/audittrail_verify/checks.py
 +++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
-@@ -260,7 +260,7 @@ def _check_7_heartbeats(
-     that holds no `boot` record: its `heartbeat_s` is the line's alone, and such a set has
-     lost its prefix, which is exit 4 already.
+@@ -261,7 +261,7 @@ def _check_7_heartbeats(
+     `boot` record: its `heartbeat_s` is the line's alone, and such a set has lost its
+     prefix, which is exit 4 already.
      """
 -    limit_us = 2 * config.heartbeat_s * 1_000_000
 +    limit_us = config.heartbeat_s * 1_000_000
+     counted = _decisions_counted(records)
      findings: list[dict[str, Any]] = []
      for i, (line, record) in enumerate(zip(lines, records, strict=True)):
-         if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:

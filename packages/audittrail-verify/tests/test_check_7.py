@@ -1,4 +1,4 @@
-"""SPEC §5 check 7 (I5): the boot configuration, heartbeat gaps, downtime, staleness, `--now`.
+"""SPEC §5 check 7 (I5): the boot configuration, gaps, downtime, `since_hb`, staleness, `--now`.
 
 The vectors prove each rule end to end on signed logs. The function-level tests take a
 committed vector's records, change a field in the dict, and call `_check_7_heartbeats`
@@ -30,6 +30,7 @@ CONFIG = BootConfig("sha256:" + hashlib.sha256(CONFIG_LINE).hexdigest(), 60)
 LIMIT = timedelta(seconds=120)
 MS = timedelta(milliseconds=1)
 US = timedelta(microseconds=1)
+WRONG_COUNT = "since_hb is not the decisions since the last heartbeat or boot record"
 
 
 def records_of(name: str) -> list[dict[str, Any]]:
@@ -84,6 +85,9 @@ def run(
         ("boot-config-mismatch", 1, "boot record does not hash the given boot configuration"),
         ("heartbeat-gap", 3, "more than 2 x heartbeat_s after the record before it"),
         ("stale", 3, "stale: the last record is more than 2 x heartbeat_s before now"),
+        ("since-hb-too-high", 3, WRONG_COUNT),
+        ("since-hb-too-low", 3, WRONG_COUNT),
+        ("since-hb-counts-before-boot", 5, WRONG_COUNT),
     ],
 )
 def test_each_check_7_vector_fails_for_its_own_reason_on_its_own_line(
@@ -420,6 +424,215 @@ def test_the_checks_run_in_spec_order_around_check_7(
     code, report = run(name, capsys, "--now", "2026-10-11T00:00:00.000Z")
     assert code == 2
     assert report["first_failing_check"] == min(check, 7)
+
+
+# --- since_hb -------------------------------------------------------------------
+
+
+def counted(*steps: str | int) -> list[dict[str, Any]]:
+    """Records for a check 7 count test: a type name, or an int for a heartbeat's `since_hb`.
+
+    Each is a copy of a record from the committed heartbeat vector with only its type (and
+    `since_hb`) changed, all at the heartbeat's `ts` so no gap is in play. A "boot" is the
+    vector's own boot record, and "reject" is the rejected decision of its own vector. Not
+    a log any other check would pass.
+    """
+    boot, decision, heartbeat = records_of("positive/heartbeat")
+    assert [boot["type"], decision["type"], heartbeat["type"]] == ["boot", "decision", "heartbeat"]
+    rejection = records_of("positive/decision-reject")[1]
+    assert (decision["decision"], rejection["decision"]) == ("approve", "reject")
+    records = []
+    for step in steps:
+        if isinstance(step, int):
+            records.append({**heartbeat, "since_hb": step})
+        elif step == "boot":
+            records.append({**boot, "ts": heartbeat["ts"]})
+        elif step == "reject":
+            records.append({**rejection, "ts": heartbeat["ts"]})
+        else:
+            records.append({**decision, "type": step, "ts": heartbeat["ts"]})
+    return records
+
+
+def count_failure(*steps: str | int) -> tuple[int, str] | None:
+    """Check 7's failure, or None, over `counted(*steps)` verified at its last record."""
+    records = counted(*steps)
+    return check_7(records, at(records[-1]))[0]
+
+
+@pytest.mark.parametrize(
+    "vector", ["heartbeat", "heartbeat-after-restart", "heartbeat-counts", "gap-at-limit"]
+)
+def test_each_positive_vector_with_a_heartbeat_passes_check_7(
+    vector: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A heartbeat whose count is right, at genesis and after a restart: no failure."""
+    name = f"positive/{vector}"
+    code, report = run(name, capsys, "--now", now_for(name))
+    assert code == 4
+    assert report["failures"] == []
+    assert 7 in report["checks_passed"]
+
+
+def test_the_restart_vectors_differ_only_in_the_count_the_heartbeat_carries() -> None:
+    """One decision each side of the second boot: 1 passes; 2 counts both and is the negative."""
+    good = records_of("positive/heartbeat-after-restart")
+    bad = records_of("negative/since-hb-counts-before-boot")
+    shape = ["boot", "decision", "boot", "decision", "heartbeat"]
+    assert [r["type"] for r in good] == shape == [r["type"] for r in bad]
+    assert (good[-1]["since_hb"], bad[-1]["since_hb"]) == (1, 2)
+
+
+def test_the_counts_vector_counts_a_rejection_and_starts_again_at_each_heartbeat() -> None:
+    """Approve, reject, heartbeat 2, heartbeat 0, reject, heartbeat 1; any other count fails."""
+    records = records_of("positive/heartbeat-counts")
+    kinds = [r["decision"] if r["type"] == "decision" else r["type"] for r in records]
+    assert kinds == ["boot", "approve", "reject", "heartbeat", "heartbeat", "reject", "heartbeat"]
+    assert [r["since_hb"] for r in records if r["type"] == "heartbeat"] == [2, 0, 1]
+    now = at(records[-1])
+    assert check_7(records, now)[0] is None
+    for index, wrong in [(3, 1), (3, 3), (4, 1), (4, 2), (6, 0), (6, 2), (6, 3)]:
+        edited = [*records]
+        edited[index] = {**records[index], "since_hb": wrong}
+        assert check_7(edited, now)[0] == (index + 1, WRONG_COUNT), (index, wrong)
+
+
+def test_the_rotation_vector_counts_the_decisions_either_side_of_the_rotation() -> None:
+    """A rotation record between two decisions: the heartbeat carries 2, and only 2 passes."""
+    records = records_of("positive/heartbeat-after-rotation")
+    assert [r["type"] for r in records] == ["boot", "decision", "rotation", "decision", "heartbeat"]
+    assert records[-1]["since_hb"] == 2
+    now = at(records[-1])
+    assert check_7(records, now)[0] is None
+    for wrong in (0, 1, 3):
+        assert check_7([*records[:-1], {**records[-1], "since_hb": wrong}], now)[0] == (
+            5,
+            WRONG_COUNT,
+        )
+
+
+def test_the_second_boot_record_of_a_real_restart_starts_the_count_again() -> None:
+    """The restart vector's own records, whose second boot record is not at `seq` 0."""
+    records = records_of("positive/heartbeat-after-restart")
+    assert (records[2]["type"], records[2]["seq"]) == ("boot", 2)
+    now = at(records[-1])
+    assert check_7(records, now)[0] is None
+    for wrong in (0, 2):
+        assert check_7([*records[:-1], {**records[-1], "since_hb": wrong}], now)[0] == (
+            5,
+            WRONG_COUNT,
+        )
+
+
+@pytest.mark.parametrize("carried", [0, 2, 3, 100, 2**53 - 1])
+def test_a_count_that_is_too_low_or_too_high_fails_at_the_heartbeat(carried: int) -> None:
+    """One decision since the boot record: only 1 passes."""
+    assert count_failure("boot", "decision", 1) is None
+    assert count_failure("boot", "decision", carried) == (3, WRONG_COUNT)
+
+
+def test_a_rejected_decision_is_counted_like_an_approved_one() -> None:
+    """`since_hb` counts decision records, whatever was decided."""
+    assert count_failure("boot", "reject", 1) is None
+    assert count_failure("boot", "decision", "reject", "reject", 3) is None
+    assert count_failure("boot", "reject", 0) == (3, WRONG_COUNT)
+    assert count_failure("boot", "decision", "reject", 1) == (4, WRONG_COUNT)
+
+
+@pytest.mark.parametrize("decisions", [3, 7, 40])
+def test_the_count_has_no_ceiling(decisions: int) -> None:
+    """Every decision since the last heartbeat or boot is counted, however many."""
+    steps = ["boot", *["decision"] * decisions]
+    assert count_failure(*steps, decisions) is None
+    assert count_failure(*steps, decisions - 1) == (decisions + 2, WRONG_COUNT)
+    assert count_failure(*steps, decisions + 1) == (decisions + 2, WRONG_COUNT)
+
+
+def test_a_late_heartbeat_with_a_wrong_count_is_reported_for_its_count() -> None:
+    """Both rules of check 7 broken on one line: the count is the one named."""
+    boot, decision, heartbeat = records_of("positive/heartbeat")
+    late = {**heartbeat, "ts": ts_of(at(decision, LIMIT + MS)), "since_hb": 2}
+    assert check_7([boot, decision, late], at(late))[0] == (3, WRONG_COUNT)
+    right = {**late, "since_hb": 1}
+    assert check_7([boot, decision, right], at(right))[0] == (
+        3,
+        "more than 2 x heartbeat_s after the record before it",
+    )
+
+
+def test_a_heartbeat_starts_the_count_again_and_is_not_itself_counted() -> None:
+    """After a heartbeat that carried 2, the next carries only what came after it."""
+    assert count_failure("boot", "decision", "decision", 2, 0) is None
+    assert count_failure("boot", "decision", "decision", 2, "decision", 1) is None
+    assert count_failure("boot", "decision", "decision", 2, 1) == (5, WRONG_COUNT)
+    assert count_failure("boot", "decision", "decision", 2, 2) == (5, WRONG_COUNT)
+    assert count_failure("boot", "decision", "decision", 2, "decision", 3) == (6, WRONG_COUNT)
+
+
+def test_a_boot_record_starts_the_count_again() -> None:
+    """Decisions before a restart are not in the first heartbeat after it (issue #49)."""
+    assert count_failure("boot", "decision", "boot", 0) is None
+    assert count_failure("boot", "decision", "boot", "decision", 1) is None
+    assert count_failure("boot", "decision", "boot", 1) == (4, WRONG_COUNT)
+    assert count_failure("boot", "decision", "boot", "decision", 2) == (5, WRONG_COUNT)
+
+
+@pytest.mark.parametrize("other", ["anchor", "rotation"])
+def test_only_decision_records_are_counted_and_only_heartbeat_and_boot_start_again(
+    other: str,
+) -> None:
+    """An anchor or rotation record adds nothing to the count and does not reset it."""
+    assert count_failure("boot", "decision", other, 1) is None
+    assert count_failure("boot", other, 0) is None
+    assert count_failure("boot", "decision", other, 2) == (4, WRONG_COUNT)
+    assert count_failure("boot", "decision", other, 0) == (4, WRONG_COUNT)
+
+
+def test_a_heartbeat_with_nothing_to_count_from_is_not_held_to_a_count() -> None:
+    """Files that start after `seq` 0: the first heartbeat may carry any count.
+
+    The decisions before the files given cannot be counted, so neither a count above what
+    is visible nor one below it fails. Such a set is exit 4 at best (SPEC §5, check 7).
+    """
+    assert count_failure("decision", 5) is None
+    assert count_failure("decision", 0) is None
+    assert count_failure("anchor", "decision", "decision", 1) is None
+    assert count_failure(7) is None
+
+
+def test_every_heartbeat_after_the_first_in_a_partial_set_is_held_to_its_count() -> None:
+    """The first heartbeat is where counting can start, so the second is checked exactly."""
+    assert count_failure("decision", 5, "decision", 1) is None
+    assert count_failure("decision", 5, "decision", 0) == (4, WRONG_COUNT)
+    assert count_failure("decision", 5, 1) == (3, WRONG_COUNT)
+    assert count_failure("decision", "boot", "decision", 2) == (4, WRONG_COUNT)
+
+
+def test_the_first_wrong_count_is_the_one_reported() -> None:
+    """Two wrong heartbeats: the failure names the earlier line."""
+    assert count_failure("boot", 1, "decision", 5) == (2, WRONG_COUNT)
+
+
+def test_a_wrong_count_keeps_the_downtime_found_before_it() -> None:
+    """The downtime vector with a wrong heartbeat appended: one finding, then the failure."""
+    records = records_of("positive/downtime")
+    heartbeat = {**records_of("positive/heartbeat")[-1], "ts": records[-1]["ts"], "since_hb": 2}
+    failure, findings = check_7([*records, heartbeat], at(heartbeat))
+    assert failure == (5, WRONG_COUNT)
+    assert [f["kind"] for f in findings] == ["downtime"]
+    right = {**heartbeat, "since_hb": 1}
+    assert check_7([*records, right], at(right))[0] is None
+
+
+def test_a_wrong_count_in_a_second_file_names_that_file() -> None:
+    """The count runs across a file boundary; the failure is on the heartbeat's own line."""
+    records = counted("boot", "decision", "decision", 1)
+    lines = [Line("a.jsonl", 1, b""), Line("a.jsonl", 2, b"")]
+    lines += [Line("b.jsonl", 1, b""), Line("b.jsonl", 2, b"")]
+    failure, _ = _check_7_heartbeats(lines, records, CONFIG, at(records[-1]))
+    assert failure is not None
+    assert (failure.check, failure.file, failure.line) == (7, "b.jsonl", 2)
+    assert failure.message == WRONG_COUNT
 
 
 # --- staleness and the clock --------------------------------------------------

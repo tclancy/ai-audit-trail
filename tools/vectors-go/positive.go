@@ -27,6 +27,9 @@ func (g *generator) positiveVectors() []vector {
 		g.gapAtLimitVector(),
 		g.freshAtLimitVector(),
 		g.leapDayVector(),
+		g.heartbeatAfterRestartVector(),
+		g.heartbeatCountsVector(),
+		g.heartbeatAfterRotationVector(),
 	}
 }
 
@@ -148,6 +151,61 @@ func (g *generator) leapDayVector() vector {
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	v := positive("leap-day", c)
 	v.now = "2028-02-29T00:00:00.000Z"
+	return v
+}
+
+// heartbeatAfterRestart is genesis, a decision, a second boot record, a
+// decision under the second boot id, and a heartbeat under it: one decision
+// on each side of the boot record. The heartbeat's since_hb is the chain's
+// own count, which reboot starts again at 0, plus extra; a negative vector
+// passes an extra other than 0.
+func (g *generator) heartbeatAfterRestart(extra int64) *chain {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.reboot()
+	f := c.next("decision", decisionFields(true))
+	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	c.sinceHB++
+	f = c.next("heartbeat", heartbeatFields(c.sinceHB+extra))
+	f["boot"], f["mono"] = secondBootULID, int64(2_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return c
+}
+
+// heartbeatAfterRestartVector is heartbeatAfterRestart with since_hb 1: the
+// count starts again at 0 at a boot record, so the decision before the
+// restart is not in it (issue #49).
+func (g *generator) heartbeatAfterRestartVector() vector {
+	return positive("heartbeat-after-restart", g.heartbeatAfterRestart(0))
+}
+
+// heartbeatCountsVector is genesis, an approval, a rejection, a heartbeat
+// with since_hb 2, a heartbeat with since_hb 0, a rejection, and a heartbeat
+// with since_hb 1: a rejection is counted like an approval, and a heartbeat
+// starts the count again and is not itself counted (issue #49).
+func (g *generator) heartbeatCountsVector() vector {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.decision(false)
+	c.heartbeat()
+	c.heartbeat()
+	c.decision(false)
+	c.heartbeat()
+	return positive("heartbeat-counts", c)
+}
+
+// heartbeatAfterRotationVector is rotationChain and a heartbeat with since_hb
+// 2, signed by gate-test-2, with the rotation keyring: a rotation record
+// between two decisions is not counted and does not start the count again
+// (issue #49).
+func (g *generator) heartbeatAfterRotationVector() vector {
+	c := g.rotationChain()
+	c.heartbeat()
+	v := positive("heartbeat-after-rotation", c)
+	v.files["keyring.json"] = concat(g.keyring(rotationWindows()), "\n")
 	return v
 }
 
