@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/cli.py b/packages/audittrail-verify/src/audittrail_verify/cli.py
+index 49b5957..1ad9f6c 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/cli.py
++++ b/packages/audittrail-verify/src/audittrail_verify/cli.py
+@@ -103,7 +103,6 @@ def _parser() -> argparse.ArgumentParser:
+     parser.add_argument("--reasons", required=True, action=_Once, help="SPEC §3.5 reasons file")
+     parser.add_argument(
+         "--boot-config",
+-        required=True,
+         action=_Once,
+         help="file holding the SPEC §3.4 boot configuration line the log was written under",
+     )

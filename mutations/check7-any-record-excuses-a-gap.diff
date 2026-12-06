@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 12cb94d..2a6163f 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -269,7 +269,7 @@ def _check_7_heartbeats(
+         gap_us = 0 if i == 0 else _microseconds_between(records[i - 1]["ts"], record["ts"])
+         if gap_us <= limit_us:
+             continue
+-        if record["type"] != "boot":
++        if record["type"] == "decision":
+             problem = "more than 2 x heartbeat_s after the record before it"
+             return Failure(7, line.file, line.number, problem), findings
+         findings.append(_downtime(records[i - 1], record, gap_us))

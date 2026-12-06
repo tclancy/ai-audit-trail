@@ -1,0 +1,16 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/cli.py b/packages/audittrail-verify/src/audittrail_verify/cli.py
+index 49b5957..0e81768 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/cli.py
++++ b/packages/audittrail-verify/src/audittrail_verify/cli.py
+@@ -79,10 +79,8 @@ def _instant(text: str) -> datetime:
+     Raises `argparse.ArgumentTypeError`, which argparse reports as a usage error. Does not
+     accept an offset, a missing millisecond part, or a date without a time.
+     """
+-    if STRING_RULES["ts"].fullmatch(text) is None:
+-        raise argparse.ArgumentTypeError("not in the SPEC §3.1 ts form")
+     try:
+-        return instant_of(text)
++        return datetime.fromisoformat(text).astimezone(UTC)
+     except ValueError as e:
+         raise argparse.ArgumentTypeError("names no UTC instant") from e
+ 

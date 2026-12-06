@@ -1,0 +1,17 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 12cb94d..a56fb92 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -74,10 +74,10 @@ def verify(
+     if failure is None:
+         failure = _check_6_clocks(lines, records)
+     findings: list[dict[str, Any]] = []
+-    if failure is None:
+-        failure, findings = _check_7_heartbeats(lines, records, boot_config, now)
+     if failure is None:
+         failure = _check_9_reasons(lines, records, reasons)
++    if failure is None:
++        failure, findings = _check_7_heartbeats(lines, records, boot_config, now)
+     first = None if failure is None else failure.check
+     return {
+         "checks_run": list(CHECKS_RUN),
