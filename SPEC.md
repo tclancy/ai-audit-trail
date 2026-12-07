@@ -257,7 +257,7 @@ The verifier package has no imports from `audittrail-log`. Its import root is `a
 The receipt of a `decision` record proves that the gate's key signed that record. For a consumer to act on it, **all** of the following must hold, in any language:
 
 1. `line == JCS(parse(line))`, schema valid, `type == "decision"`, `decision == "approve"`. Schema valid includes the §3.1 rule that `reason` is listed in section `reason_v` of the reasons file, checked against the consumer's own copy of that file: a record naming a version or a code the consumer's file does not list is refused (issue #29). Schema valid also includes the §3.4 rules for a `decision`, so a signed approval whose `oracle` is not `match`, or whose `reason` is not `R_ORACLE_MATCH`, is refused here (issue #28).
-2. `sig` verifies under the keyring key for `kid`, that key's `role == "gate"`, its window includes `seq`, and the key is not retired (a retired key is accepted only within `grace_s`, default 300, of its `valid_to_seq` record's `ts`).
+2. `sig` verifies under the keyring key for `kid`, that key's `role == "gate"`, its window includes `seq`, and the key is not retired: a key that has a `valid_to_seq` in the consumer's keyring is refused, whatever the record's `seq` or `ts`. There is no grace period (issue #77).
 3. `log_id` equals the consumer's configured `log_id`. Staging receipts do not verify in production because the keyrings differ *and* the `log_id` differs.
 4. `app` equals the app the consumer is acting for.
 5. `cart_hash == sha256(candidate.canonical_bytes())` for the Candidate the consumer is about to act on. **A receipt not bound to a cart authorizes nothing.**
@@ -284,7 +284,7 @@ Rules 1–7 are enforced by `Approved.from_wire` in Python and are normative for
 | I11 | Domain separation | anchor-submission signature presented as record signature → fails | use one domain |
 | I12 | Software signer refuses outside dev | `SoftwareSigner()` without `AUDITTRAIL_DEV=1` → `RuntimeError` | remove the guard |
 | I13 | No key material exposure | grep test over `audittrail-log` source and logs (exempting `spec/` test keys); `VaultTransitSigner` has no export path | — |
-| I14 | Key rotation closes the old key | record signed by old `kid` after its `valid_to_seq` → fail; consumer refuses a retired `kid` after grace | ignore windows |
+| I14 | Key rotation closes the old key | record signed by old `kid` after its `valid_to_seq` → fail; consumer refuses a retired `kid` | ignore windows |
 | I15 | Mutations apply | each `mutations/*.diff` applies cleanly to HEAD; a refactor that disarms a mutation fails CI | — |
 
 ## 8. Ref interface (v0.2, shape only)
@@ -427,6 +427,10 @@ Three decisions by a human, built together. Issue #73: check 7 said `heartbeat_s
 ## 14k. The verifier holds `since_hb` to its count (2026-12-06)
 
 §3.1 has said what `since_hb` counts since §14h, and no check in §5 compared it with anything: a gate could sign any number. Issue #49 asked for the rule in check 7, and the issue records a human's agreement to it, given in chat on 2026-11-30; it was left out of §14j and is built here. Check 7 now fails a `heartbeat` whose `since_hb` is not the number of `decision` records since the most recent `heartbeat` or `boot` record. One case is not checked, decided by a human in chat on 2026-12-06 and recorded on the issue: a `heartbeat` with no `heartbeat` or `boot` record before it in the files given, where the count cannot be known. The alternative considered was to fail such a heartbeat when it claims fewer decisions than are visible; it was not taken, because it is a second rule for one heartbeat per run, in a run that is exit 4 already, and the same file set verified whole checks it exactly. Three positive and three negative vectors are added. No vector puts an `anchor` record before a heartbeat; that an anchor is not counted is held by the verifier's own tests. No wire-format change; `v` stays 1.
+
+## 14l. Key rotation: no grace for a retired key (2026-12-07)
+
+§6 rule 2 let a consumer accept a retired key for `grace_s` seconds after the `ts` of the record at its `valid_to_seq`. A consumer holds one receipt and a keyring, and the keyring (§3.8) gives a retired key a `seq` and no time, so the rule could not be applied. Issue #77 put three options and a human chose the first there on 2026-12-07: there is no grace. A consumer refuses every receipt signed by a key its keyring retires; a receipt in flight when the keyring changes is refused and has to be asked for again, and a key stops being accepted as soon as the consumer's keyring says it is retired. The alternatives were a `valid_to_ts` in the keyring, which changes the keyring format, and handing the consumer the rotation record, which nothing carries to it. §6 rule 2 and the I14 row of §7 say so now. The library gains `Log.rotate_key` (§4), and, agreed in chat the same day, a `Log` refuses to write unless its signer's `kid` is the log's current one: the head record's, or the one a head `rotation` record names. `rotate_key` does not write the keyring; §3.8 keeps that file out of the gate's reach, and the windows are an operator's to set. No vector changes. The wire-format version `v` stays 1.
 
 ## 15. Sources
 

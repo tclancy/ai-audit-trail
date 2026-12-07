@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The append-only log writer: a boot at init, then `record()` and `heartbeat()` (SPEC §4).
+"""The append-only log writer: a boot at init, then decisions, heartbeats, rotations (SPEC §4).
 
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
 `fsync`s it. Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
-exact guarantee: a line for which `record()` or `heartbeat()` raised may still be on disk,
-complete and correctly chained, with no receipt issued; a short write (disk full, size
-limit) can leave partial bytes that every writer then refuses until M2's torn-line discard.
-Not here yet: anchors, key rotation, file rotation (a directory with more than the first file
-is refused), the torn-line discard, and the boot self-check through the verifier (M2, M3).
+exact guarantee: a line for which `record()`, `heartbeat()` or `rotate_key()` raised may
+still be on disk, complete and correctly chained, with no receipt issued; a short write (disk
+full, size limit) can leave partial bytes that every writer then refuses until M2's torn-line
+discard. Every write also requires the signer to be the log's current key (I14). Does not
+read or write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
+Not here yet: anchors, file rotation (a directory with more than the first file is refused),
+the torn-line discard, and the boot self-check through the verifier (M2, M3).
 """
 
 from __future__ import annotations
@@ -92,7 +94,7 @@ class DecisionFields:
 
 @final
 class Receipt:
-    """The bytes of one written decision or heartbeat line and its record. Final; not copyable.
+    """The bytes of one line a `Log` wrote and returned, and its record. Final; not copyable.
 
     Proves that this writer signed and wrote the line. Does not prove inclusion to anyone
     else; that is reconciliation's job (SPEC §6 rule 8).
@@ -155,9 +157,12 @@ class Log:
         record is signed, and once at the start, before anything is read, drawn or written,
         for the five reasons a `Log` writes on
         its own: a reasons file without each of them at `REASON_V` opens no log, so a gate
-        that would stop at its first heartbeat does not start (issues #29, #71). Does not
-        verify the chain behind the head and does not read the anchor sink; those checks are
-        the verifier's.
+        that would stop at its first heartbeat does not start (issues #29, #71). On an
+        existing log `signer` must be the log's current key, by `kid`: the head's, or the one
+        a head `rotation` record names (I14); any other opens nothing and writes nothing.
+        Does not compare key bytes, only the `kid`: a different key under the same `kid` is
+        the verifier's to catch. Does not verify the chain behind the head and does not read
+        the anchor sink; those checks are the verifier's.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
@@ -213,6 +218,20 @@ class Log:
         decisions written before this boot are never in it.
         """
         return self._append("heartbeat", self._heartbeat_fields())
+
+    def rotate_key(self, new_signer: Signer) -> Receipt:
+        """Append one rotation record signed by the current key, then sign with `new_signer`.
+
+        The record names the new signer's `kid` in `cart_hash` (SPEC §3.4) and is the last
+        the old key signs; every later record is signed by `new_signer`. Raises
+        `LogUnavailable` on any failure, as `record` does, and also when the new `kid` is the
+        current one, breaks its SPEC §3.1 rule, or cannot be read; the old key then stays in
+        use. Does not touch the keyring: until an operator closes the old key's window at this
+        record's `seq` and opens the new key's at the next, the verifier and every consumer
+        refuse what the new key signs. Does not ask `new_signer` to sign anything first, and
+        does not know whether its `kid` was used in this log before.
+        """
+        return self._append("rotation", self._rotation_fields(), next_signer=new_signer)
 
     def _write_boot(self) -> None:
         """Create the file with a genesis boot, or append a boot adopting the head on disk.
@@ -280,13 +299,38 @@ class Log:
             "canary": "not_run",
         }
 
-    def _append(self, record_type: str, specific: dict[str, Any]) -> Receipt:
+    def _rotation_fields(self) -> dict[str, Any]:
+        """Return the SPEC §3.4 values of a rotation record; `cart_hash` is set at write time.
+
+        Does not read either signer: only `_append` does, under the lock.
+        """
+        return {
+            "actor": self._actor,
+            "app": "gate",
+            "template_hash": self._template_hash,
+            "model_id": self._model_id,
+            "policy_hash": self._policy_hash,
+            "input_ref": ZERO_HASH,
+            "cart_hash": ZERO_HASH,
+            "oracle": "not_consulted",
+            "oracle_ref": ZERO_HASH,
+            "decision": "reject",
+            "reason": "R_KEY_ROTATION",
+            "canary": "not_run",
+        }
+
+    def _append(
+        self, record_type: str, specific: dict[str, Any], *, next_signer: Signer | None = None
+    ) -> Receipt:
         """Lock, re-read the head from disk, build, sign, write one line, fsync.
 
         Raises `LogUnavailable` on any failure. A line may be on disk without a receipt if the
         failure came after the write; it is then the head and this writer refuses to go on.
         A heartbeat is given the count of decisions here, and the count moves here, both
-        under the lock and only once the line is written.
+        under the lock and only once the line is written. The signer must be the log's
+        current key on every call. `next_signer` is given only for a rotation record: the
+        record names its `kid`, the current signer signs the record, and `next_signer`
+        replaces it under the lock once the line is written and not before.
         """
         with self._lock:
             try:
@@ -296,6 +340,10 @@ class Log:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 head = self._require_disk_head_matches(fd)
+                kid = _kid_of(self._signer)
+                _require_current_key(head, kid)
+                if next_signer is not None:
+                    specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
                 if record_type == "boot":
                     specific = {**specific, "cart_hash": self._head_hash}
                 if record_type == "heartbeat":
@@ -311,6 +359,8 @@ class Log:
             entry = Record.from_line(line)
             self._head, self._head_hash = entry, _sha256_of(line)
             self._since_hb = _since_hb_after(record_type, self._since_hb)
+            if next_signer is not None:
+                self._signer = next_signer
             return Receipt(line, entry)
 
     def _require_disk_head_matches(self, fd: int) -> Record:
@@ -375,6 +425,42 @@ def _require_own_reasons(reasons: Reasons) -> None:
     for reason in sorted(TYPE_RESERVED_REASONS):
         if not reasons.contains(reason, REASON_V):
             raise LogUnavailable(f"the reasons file does not list {reason} at reason_v")
+
+
+def _new_kid_hash(kid: str) -> str:
+    """Return the `cart_hash` of a rotation record naming `kid`: sha256 of `new_kid=<kid>`.
+
+    Raises `SchemaError` unless `kid` matches its SPEC §3.1 rule, so the bytes are ASCII.
+    """
+    validate_string_field("kid", kid)
+    return _sha256_of(b"new_kid=" + kid.encode("ascii"))
+
+
+def _require_current_key(head: Record, kid: str) -> None:
+    """Raise `LogUnavailable` unless `kid` is the key the record after `head` must carry (I14).
+
+    That is the kid a head `rotation` record names, and otherwise the head's own. Raises
+    `SchemaError` for a `kid` outside its rule when the head is a rotation. Compares names
+    only: does not read the keyring, and does not check that the signer holds the key.
+    """
+    if head.type == "rotation":
+        current = head.cart_hash == _new_kid_hash(kid)
+    else:
+        current = head.kid == kid
+    if not current:
+        raise LogUnavailable("the signer is not the log's current key")
+
+
+def _hash_of_next_kid(current_kid: str, next_signer: Signer) -> str:
+    """Return the rotation `cart_hash` for `next_signer`'s kid; refuse the current kid.
+
+    Raises `LogUnavailable` when the two kids are equal, `SigningError` when the new kid
+    cannot be read, `SchemaError` when it breaks its rule. Does not ask the signer to sign.
+    """
+    next_kid = _kid_of(next_signer)
+    if next_kid == current_kid:
+        raise LogUnavailable("the new signer has the current kid")
+    return _new_kid_hash(next_kid)
 
 
 def _since_hb_after(record_type: str, count: int) -> int:

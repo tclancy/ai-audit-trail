@@ -163,7 +163,7 @@ def _check_5_signatures(
     A `rotation` record at seq k must be where the old key's window ends, the next record
     must be signed by a key whose window starts at k+1 and whose kid the rotation names in
     `cart_hash`, and the kid never changes between consecutive records otherwise. Does not
-    apply retired-key grace; that is a consumer rule (§6), not a verifier check.
+    refuse a retired key inside its window; that is a consumer rule (§6), not a verifier check.
     """
     for i, (line, record) in enumerate(zip(lines, records, strict=True)):
         problem = _signature_problem(record, keyring)

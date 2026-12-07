@@ -96,7 +96,7 @@ The goal is something that runs end to end by the end of unit 4, not a finished 
 
 - Verifier checks 6, 7, 9; exit codes 0/2/3/4; `prefix_unverified`; staleness.
 - Heartbeats emitted from the request loop with `since_hb`; `boot` record carries the cadence parameters.
-- Key rotation: `rotation` record, keyring windows, `rotate_key`, consumer grace (I14).
+- Key rotation: `rotation` record, keyring windows, `rotate_key`, a consumer that refuses a retired key (I14; issue #77).
 - Log rotation across files with `fsync(dir)`; torn-line discard at boot with `R_BOOT_TRUNCATED` (I9).
 - Benchmark job (`--no-fsync` fixture generator, cached as a CI artifact).
 - Pinning tests I5, I9, I14, I15; isolated-venv verifier job.

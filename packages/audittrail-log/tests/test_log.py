@@ -45,8 +45,14 @@ def seed(kid: str) -> bytes:
 
 
 def public_key(kid: str) -> Ed25519PublicKey:
-    """The public key for `kid` from the committed keyring."""
-    ring = json.loads((SPEC / "vectors" / "keyring.json").read_text(encoding="ascii"))
+    """The public key for `kid` from the rotation vector's committed keyring.
+
+    That keyring lists both gate keys; the shared one lists only gate-test-1, under the same
+    public key. Windows and roles are not read here.
+    """
+    ring = json.loads(
+        (SPEC / "vectors" / "positive" / "rotation" / "keyring.json").read_text(encoding="ascii")
+    )
     [entry] = [k for k in ring["keys"] if k["kid"] == kid]
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(entry["pub"]))
 
@@ -1035,7 +1041,7 @@ BUILD_FAILURES = [
 
 
 @pytest.mark.parametrize("make_error", BUILD_FAILURES)
-@pytest.mark.parametrize("path", ["genesis", "boot", "append", "heartbeat"])
+@pytest.mark.parametrize("path", ["genesis", "boot", "append", "heartbeat", "rotation"])
 def test_every_write_path_converts_the_same_build_failures(
     tmp_path: Path,
     signer: SoftwareSigner,
@@ -1046,8 +1052,9 @@ def test_every_write_path_converts_the_same_build_failures(
     """Each failure raised while building a line is LogUnavailable on every path, nothing written.
 
     `genesis` opens an empty directory, `boot` reopens an existing log (boot through
-    `_append`), `append` calls `record()`, `heartbeat` calls `heartbeat()`. The failure is
-    planted in `_ts_now`, the first call inside `_signed_line`, which all four share. The
+    `_append`), `append` calls `record()`, `heartbeat` calls `heartbeat()`, `rotation` calls
+    `rotate_key()`. The failure is
+    planted in `_ts_now`, the first call inside `_signed_line`, which all five share. The
     planted exception in the cause chain proves it was this plant, not some other failure,
     that became LogUnavailable.
     """
@@ -1067,6 +1074,8 @@ def test_every_write_path_converts_the_same_build_failures(
             log.record(approve())
         elif log is not None and path == "heartbeat":
             log.heartbeat()
+        elif log is not None and path == "rotation":
+            log.rotate_key(SoftwareSigner("gate-test-2", seed("gate-test-2")))
         else:
             open_log(tmp_path, signer)
     assert planted in causes_of(caught.value)
@@ -1471,3 +1480,409 @@ def test_heartbeats_among_threads_of_decisions_each_carry_what_the_chain_shows(
     lines = lines_of(tmp_path)
     for i in range(1, len(lines)):
         assert records[i].prev == "sha256:" + hashlib.sha256(lines[i - 1]).hexdigest()
+
+
+# --- key rotation (I14) ----------------------------------------------------------
+
+ROTATION_VECTOR = SPEC / "vectors" / "positive" / "rotation"
+"""Boot, decision, rotation, decision: gate-test-1 signs seq 0..2 and gate-test-2 from 3."""
+
+
+def new_kid_hash(kid: str) -> str:
+    """SPEC §3.4, written out here: the `cart_hash` of a rotation record that names `kid`."""
+    return "sha256:" + hashlib.sha256(b"new_kid=" + kid.encode("ascii")).hexdigest()
+
+
+@pytest.fixture
+def next_signer(signer: SoftwareSigner) -> SoftwareSigner:
+    """gate-test-2 as a dev signer. Asks for `signer` so the dev variable is set first."""
+    return SoftwareSigner("gate-test-2", seed("gate-test-2"))
+
+
+class NamedSigner:
+    """gate-test-1's key under whatever `kid` it is told to report, which a test may change."""
+
+    def __init__(self, kid: object) -> None:
+        """Wrap a dev signer and report `kid`."""
+        self._inner = SoftwareSigner("gate-test-1", seed("gate-test-1"))
+        self.kid = kid
+
+    def sign(self, domain: bytes, data: bytes) -> bytes:
+        """Sign with gate-test-1's key."""
+        return self._inner.sign(domain, data)
+
+
+class Cart:
+    """The Candidate whose bytes `approve()` carries the hash of."""
+
+    def canonical_bytes(self) -> bytes:
+        """The cart `approve()` was decided on."""
+        return b'{"account":"acct-0001","amount":100}'
+
+
+def rotated_log(log_dir: Path, signer: SoftwareSigner, next_signer: SoftwareSigner) -> Log:
+    """A Log holding the rotation vector's own sequence: boot, decision, rotation, decision."""
+    log = open_log(log_dir, signer)
+    log.record(approve())
+    log.rotate_key(next_signer)
+    log.record(approve())
+    return log
+
+
+def test_rotate_key_appends_a_rotation_record_signed_by_the_old_key(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """After a boot and one decision: seq 2, chained, the SPEC §3.4 values, the old `kid`.
+
+    `assert_signed` checks the signature under the public key of the record's own `kid`, so
+    the `kid` assertion and it together say the old key signed the record.
+    """
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    receipt = log.rotate_key(next_signer)
+    boot_line, decision_line, line = lines_of(tmp_path)
+    assert type(receipt) is Receipt
+    assert receipt.line == line
+    record = receipt.entry
+    assert record == Record.from_line(line)
+    assert (record.type, record.seq, record.kid) == ("rotation", 2, "gate-test-1")
+    assert record.prev == "sha256:" + hashlib.sha256(decision_line).hexdigest()
+    assert (record.reason, record.cart_hash, record.oracle_ref, record.input_ref) == (
+        "R_KEY_ROTATION",
+        new_kid_hash("gate-test-2"),
+        ZERO_HASH,
+        ZERO_HASH,
+    )
+    assert (record.actor, record.app, record.decision, record.oracle, record.canary) == (
+        GATE,
+        "gate",
+        "reject",
+        "not_consulted",
+        "not_run",
+    )
+    assert record.since_hb == 0
+    assert record.boot == Record.from_line(boot_line).boot
+    assert_signed(record)
+
+
+def test_every_record_after_a_rotation_is_signed_by_the_new_key(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """A decision and a heartbeat after the rotation both carry and verify under gate-test-2."""
+    log = rotated_log(tmp_path, signer, next_signer)
+    log.heartbeat()
+    records = records_of(tmp_path)
+    assert [(r.type, r.kid) for r in records] == [
+        ("boot", "gate-test-1"),
+        ("decision", "gate-test-1"),
+        ("rotation", "gate-test-1"),
+        ("decision", "gate-test-2"),
+        ("heartbeat", "gate-test-2"),
+    ]
+    for record in records:
+        assert_signed(record)
+
+
+def test_a_rotated_log_matches_the_committed_rotation_vector_field_for_field(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The vector's own sequence: every field the writer does not draw per line is equal to
+    the vector's on all four records, `kid` and the rotation's `cart_hash` included."""
+    [vector] = sorted(ROTATION_VECTOR.glob("*.jsonl"))
+    expected = [Record.from_line(line) for line in vector.read_bytes().splitlines()]
+    assert [(r.type, r.kid) for r in expected] == [
+        ("boot", "gate-test-1"),
+        ("decision", "gate-test-1"),
+        ("rotation", "gate-test-1"),
+        ("decision", "gate-test-2"),
+    ]
+    rotated_log(tmp_path, signer, next_signer)
+    written = records_of(tmp_path)
+    assert len(written) == len(expected)
+    for ours, theirs in zip(written, expected, strict=True):
+        got, wanted = dataclasses.asdict(ours), dataclasses.asdict(theirs)
+        assert set(got) == set(wanted)
+        for name in set(wanted) - SET_PER_WRITE:
+            assert got[name] == wanted[name], (theirs.seq, name)
+
+
+def test_the_verifier_accepts_a_rotated_log_under_the_keyring_with_those_windows(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The rotation vector's keyring retires gate-test-1 at seq 2 and starts gate-test-2 at 3.
+
+    A log this library rotated at seq 2 passes every check the verifier has under it. Under
+    the shared keyring, where gate-test-1 is never retired and gate-test-2 is not listed,
+    check 5 fails the same log at the rotation record.
+    """
+    from audittrail_verify.bootconfig import load_boot_config
+    from audittrail_verify.checks import verify
+    from audittrail_verify.keyring import load_keyring
+    from audittrail_verify.reasons import load_reasons
+
+    rotated_log(tmp_path, signer, next_signer)
+    files = sorted(tmp_path.glob("*.jsonl"))
+    now = datetime.fromisoformat(records_of(tmp_path)[-1].ts)
+
+    def report(keyring: Path) -> dict[str, typing.Any]:
+        """The verifier's report on the log under one keyring file."""
+        return verify(
+            files,
+            load_keyring(keyring),
+            load_reasons(REASONS),
+            load_boot_config(SPEC / "vectors" / "boot-config.txt"),
+            now,
+        )
+
+    passed = report(ROTATION_VECTOR / "keyring.json")
+    assert passed["failures"] == []
+    assert 5 in passed["checks_run"]
+    failed = report(SPEC / "vectors" / "keyring.json")
+    assert [(f["check"], f["line"], f["message"]) for f in failed["failures"]] == [
+        (5, 3, "rotation record is not at the end of its key's window")
+    ]
+
+
+def test_a_consumer_takes_the_new_keys_receipt_and_refuses_the_retired_keys(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """Issue #77, option A: no grace. Under the keyring that retires gate-test-1, the decision
+    it signed one record before the rotation is refused, and the one gate-test-2 signed
+    straight after is approved. The rotation receipt verifies and approves nothing."""
+    from audittrail.approved import Approved, GateError, InMemorySeenStore
+    from audittrail.keyring import Keyring
+
+    log = open_log(tmp_path, signer)
+    before = log.record(approve())
+    rotation = log.rotate_key(next_signer)
+    after = log.record(approve())
+    keyring = Keyring.load(ROTATION_VECTOR / "keyring.json")
+
+    def from_wire(line: bytes) -> Approved:
+        """`Approved.from_wire` for the cart `approve()` names, with a fresh seen store."""
+        return Approved.from_wire(
+            line,
+            keyring,
+            reasons=Reasons.load(REASONS),
+            candidate=Cart(),
+            app="test-app",
+            log_id="test",
+            max_age_s=60,
+            seen=InMemorySeenStore(),
+        )
+
+    assert before.verify(keyring) and rotation.verify(keyring) and after.verify(keyring)
+    with pytest.raises(GateError, match="rule 2: kid is retired"):
+        from_wire(before.line)
+    with pytest.raises(GateError, match="rule 1: not a decision record"):
+        from_wire(rotation.line)
+    assert from_wire(after.line).entry.kid == "gate-test-2"
+
+
+def test_rotate_key_refuses_a_signer_with_the_current_kid(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The same signer, and another object with the same kid: refused, nothing written, and
+    the log goes on under the key it had. After a rotation the new kid is the current one."""
+    log = open_log(tmp_path, signer)
+    before = lines_of(tmp_path)
+    for same in (signer, NamedSigner("gate-test-1")):
+        with pytest.raises(LogUnavailable, match="the new signer has the current kid"):
+            log.rotate_key(same)  # type: ignore[arg-type]
+    assert lines_of(tmp_path) == before
+    assert log.record(approve()).entry.kid == "gate-test-1"
+    log.rotate_key(next_signer)
+    held = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="the new signer has the current kid"):
+        log.rotate_key(next_signer)
+    assert lines_of(tmp_path) == held
+    assert log.record(approve()).entry.kid == "gate-test-2"
+
+
+class RaisingKid:
+    """A signer whose `kid` raises when read."""
+
+    @property
+    def kid(self) -> str:
+        """Raise, as a remote signer that is down would."""
+        raise RuntimeError("planted")
+
+    def sign(self, domain: bytes, data: bytes) -> bytes:
+        """Never reached."""
+        raise AssertionError("asked to sign")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param(lambda: NamedSigner("Gate Test 2"), id="kid outside its rule"),
+        pytest.param(lambda: NamedSigner(""), id="empty kid"),
+        pytest.param(lambda: NamedSigner(2), id="kid not a string"),
+        pytest.param(lambda: NamedSigner(None), id="kid None"),
+        pytest.param(RaisingKid, id="kid raises"),
+        pytest.param(object, id="no kid at all"),
+    ],
+)
+def test_rotate_key_refuses_a_signer_whose_kid_cannot_be_named(
+    tmp_path: Path, signer: SoftwareSigner, bad: typing.Callable[[], object]
+) -> None:
+    """Each is `LogUnavailable` with nothing written, and the old key stays in use.
+
+    The signers are built here, not at collection, because a dev signer needs the fixture.
+    """
+    log = open_log(tmp_path, signer)
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable):
+        log.rotate_key(bad())  # type: ignore[arg-type]
+    assert lines_of(tmp_path) == before
+    assert log.record(approve()).entry.kid == "gate-test-1"
+
+
+def test_a_rotation_that_fails_leaves_the_old_key_in_use(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    next_signer: SoftwareSigner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The clock is one millisecond behind the head, so the rotation record is refused.
+    Nothing is written, and the next two records are signed by the old key; the rotation
+    then succeeds and only from there does the new key sign."""
+    import audittrail.log as log_module
+
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    before = lines_of(tmp_path)
+    head_ts = records_of(tmp_path)[-1].ts
+    real_now = log_module._ts_now
+    monkeypatch.setattr(log_module, "_ts_now", lambda: _ms_from(head_ts, -1))
+    with pytest.raises(LogUnavailable):
+        log.rotate_key(next_signer)
+    assert lines_of(tmp_path) == before
+    monkeypatch.setattr(log_module, "_ts_now", real_now)
+    assert log.record(approve()).entry.kid == "gate-test-1"
+    assert log.heartbeat().entry.kid == "gate-test-1"
+    assert log.rotate_key(next_signer).entry.kid == "gate-test-1"
+    assert log.record(approve()).entry.kid == "gate-test-2"
+    for record in records_of(tmp_path):
+        assert_signed(record)
+
+
+def test_rotate_key_refuses_when_the_disk_head_moved_behind_it(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """Another writer makes this Log's head stale; rotate_key() raises and writes nothing."""
+    stale = open_log(tmp_path, signer)
+    open_log(tmp_path, signer)  # second boot moves the head
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
+        stale.rotate_key(next_signer)
+    assert lines_of(tmp_path) == before
+
+
+def test_a_rotation_does_not_change_the_count_a_heartbeat_carries(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """One decision each side of a rotation, then a heartbeat: `since_hb` is 2. A rotation
+    is not a decision and does not start the count again."""
+    log = rotated_log(tmp_path, signer, next_signer)
+    assert log.heartbeat().entry.since_hb == 2
+    records = records_of(tmp_path)
+    assert counts_carried(records) == counts_owed(records) == [2]
+
+
+def test_a_rotation_among_threads_of_decisions_splits_the_log_at_one_record(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """4 threads x 25 decisions with one rotation among them: every record up to and
+    including the rotation is signed by the old key and every one after it by the new."""
+    log = open_log(tmp_path, signer)
+    failures: list[BaseException] = []
+
+    def work() -> None:
+        """Write 25 decisions; collect any exception instead of dying silently in the thread."""
+        try:
+            for _ in range(25):
+                log.record(approve())
+        except BaseException as e:  # noqa: BLE001 - collected and re-raised below
+            failures.append(e)
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for t in threads:
+        t.start()
+    rotation = log.rotate_key(next_signer).entry
+    for t in threads:
+        t.join()
+    assert not failures
+    log.record(approve())
+    records = records_of(tmp_path)
+    assert len(records) == 1 + 100 + 1 + 1
+    assert [r.seq for r in records if r.type == "rotation"] == [rotation.seq]
+    for record in records:
+        assert record.kid == ("gate-test-1" if record.seq <= rotation.seq else "gate-test-2")
+        assert_signed(record)
+
+
+# --- the signer must be the log's current key ------------------------------------
+
+
+def test_a_log_reopens_under_the_new_key_and_not_under_the_retired_one(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """After a rotation and one more decision the head is gate-test-2's. A restart with the
+    old signer is refused and writes nothing; a restart with the new one writes its boot."""
+    rotated_log(tmp_path, signer, next_signer)
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        open_log(tmp_path, signer)
+    assert lines_of(tmp_path) == before
+    open_log(tmp_path, next_signer)
+    boot = records_of(tmp_path)[-1]
+    assert (boot.type, boot.kid, boot.seq) == ("boot", "gate-test-2", len(before))
+    assert_signed(boot)
+
+
+def test_a_log_whose_head_is_a_rotation_reopens_only_under_the_key_it_names(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The rotation record is the head and is signed by the old key; the current key is the
+    one its `cart_hash` names. The old signer is refused and the named one is accepted."""
+    open_log(tmp_path, signer).rotate_key(next_signer)
+    before = lines_of(tmp_path)
+    assert Record.from_line(before[-1]).type == "rotation"
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        open_log(tmp_path, signer)
+    assert lines_of(tmp_path) == before
+    assert open_log(tmp_path, next_signer).record(approve()).entry.kid == "gate-test-2"
+    for record in records_of(tmp_path):
+        assert_signed(record)
+
+
+def test_a_log_does_not_open_under_a_key_no_rotation_named(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The head is gate-test-1's and no rotation was written: gate-test-2 is refused, so a
+    kid never changes on disk without a rotation record before it."""
+    open_log(tmp_path, signer).record(approve())
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        open_log(tmp_path, next_signer)
+    assert lines_of(tmp_path) == before
+
+
+def test_a_signer_whose_kid_changes_under_an_open_log_is_refused(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Every write checks the kid, not only the first: a signer that starts to report
+    another kid writes nothing, and writes again once it reports the log's key."""
+    drifting = NamedSigner("gate-test-1")
+    log = open_log(tmp_path, drifting)  # type: ignore[arg-type]
+    log.record(approve())
+    before = lines_of(tmp_path)
+    drifting.kid = "gate-test-2"
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        log.record(approve())
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        log.heartbeat()
+    assert lines_of(tmp_path) == before
+    drifting.kid = "gate-test-1"
+    assert log.record(approve()).entry.seq == len(before)

@@ -4,7 +4,7 @@
 Loads strictly: the file is one canonical JCS line, every field is checked, and a key that
 is not a 32-byte Ed25519 public key is refused. Verifies record signatures against the gate
 key for a record's `kid` within that key's window. Holds public keys only; nothing here signs,
-reads a private key, or applies retired-key grace (SPEC §6 rule 2's `grace_s` is I14, M2).
+reads a private key, or gives a retired key any grace (SPEC §6 rule 2; issue #77).
 """
 
 from __future__ import annotations
