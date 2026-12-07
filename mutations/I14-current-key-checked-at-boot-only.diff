@@ -1,0 +1,14 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 23f6f0a..64bf778 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -341,7 +341,8 @@ class Log:
+                 fcntl.flock(fd, fcntl.LOCK_EX)
+                 head = self._require_disk_head_matches(fd)
+                 kid = _kid_of(self._signer)
+-                _require_current_key(head, kid)
++                if record_type == "boot":
++                    _require_current_key(head, kid)
+                 if next_signer is not None:
+                     specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
+                 if record_type == "boot":

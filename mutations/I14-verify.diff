@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 5c2e33f..feccfd1 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -183,8 +183,6 @@ def _signature_problem(record: dict[str, Any], keyring: Keyring) -> str | None:
+         return "kid is not in the keyring"
+     if key.role != "gate":
+         return "kid is not a gate key"
+-    if not key.covers(record["seq"]):
+-        return "seq is outside the kid's window"
+     encoded = record["sig"].removeprefix("ed25519:")
+     signature = base64.b64decode(encoded, validate=True)
+     if base64.b64encode(signature).decode("ascii") != encoded:

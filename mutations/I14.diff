@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/keyring.py b/packages/audittrail-log/src/audittrail/keyring.py
+index e9ed277..18ced74 100644
+--- a/packages/audittrail-log/src/audittrail/keyring.py
++++ b/packages/audittrail-log/src/audittrail/keyring.py
+@@ -169,8 +169,6 @@ class Keyring:
+         key = self._key(record.kid)
+         if key.role != "gate":
+             raise KeyringError("kid is not a gate key")
+-        if not key.covers(record.seq):
+-            raise KeyringError("seq is outside the kid's window")
+         fields = dataclasses.asdict(record)
+         signature = _signature_bytes(fields.pop("sig"))
+         try:

@@ -1,12 +1,12 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 4dd9126..6779ef8 100644
+index 23f6f0a..6963bfd 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -374,6 +374,7 @@ def _require_own_reasons(reasons: Reasons) -> None:
+@@ -425,6 +425,7 @@ def _require_own_reasons(reasons: Reasons) -> None:
      for reason in sorted(TYPE_RESERVED_REASONS):
          if not reasons.contains(reason, REASON_V):
              raise LogUnavailable(f"the reasons file does not list {reason} at reason_v")
 +        return
  
  
- def _since_hb_after(record_type: str, count: int) -> int:
+ def _new_kid_hash(kid: str) -> str:

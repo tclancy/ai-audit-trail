@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 23f6f0a..fc9f596 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -458,8 +458,6 @@ def _hash_of_next_kid(current_kid: str, next_signer: Signer) -> str:
+     cannot be read, `SchemaError` when it breaks its rule. Does not ask the signer to sign.
+     """
+     next_kid = _kid_of(next_signer)
+-    if next_kid == current_kid:
+-        raise LogUnavailable("the new signer has the current kid")
+     return _new_kid_hash(next_kid)
+ 
+ 

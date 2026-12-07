@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 23f6f0a..b442dbd 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -432,7 +432,6 @@ def _new_kid_hash(kid: str) -> str:
+ 
+     Raises `SchemaError` unless `kid` matches its SPEC §3.1 rule, so the bytes are ASCII.
+     """
+-    validate_string_field("kid", kid)
+     return _sha256_of(b"new_kid=" + kid.encode("ascii"))
+ 
+ 

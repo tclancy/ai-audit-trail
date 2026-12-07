@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/approved.py b/packages/audittrail-log/src/audittrail/approved.py
+index 7c46b53..1609e92 100644
+--- a/packages/audittrail-log/src/audittrail/approved.py
++++ b/packages/audittrail-log/src/audittrail/approved.py
+@@ -207,8 +207,6 @@ def _rule_2_signed_by_current_gate_key(record: Record, keyring: Keyring) -> None
+     """
+     try:
+         keyring.check_record_signature(record)
+-        if keyring.retired(record.kid):
+-            raise GateError("rule 2: kid is retired")
+     except KeyringError as e:
+         raise GateError(f"rule 2: {e}") from e
+ 
