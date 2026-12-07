@@ -1,20 +1,20 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 23f6f0a..7439b14 100644
+index 8181597..e1edd5e 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -348,6 +348,7 @@ class Log:
+@@ -353,6 +353,7 @@ class Log:
                      specific = {**specific, "cart_hash": self._head_hash}
                  if record_type == "heartbeat":
                      specific = {**specific, "since_hb": self._since_hb}
 +                self._since_hb = _since_hb_after(record_type, self._since_hb)
                  line = self._signed_line(
-                     record_type, specific, seq=head.seq + 1, prev=self._head_hash
+                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                  )
-@@ -358,7 +359,6 @@ class Log:
+@@ -363,7 +364,6 @@ class Log:
                  _close(fd)
              entry = Record.from_line(line)
              self._head, self._head_hash = entry, _sha256_of(line)
 -            self._since_hb = _since_hb_after(record_type, self._since_hb)
-             if next_signer is not None:
+             if record_type == "rotation" and next_signer is not None:
                  self._signer = next_signer
              return Receipt(line, entry)

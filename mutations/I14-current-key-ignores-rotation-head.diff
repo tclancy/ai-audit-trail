@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 23f6f0a..6d1dea5 100644
+index 8181597..d32f171 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -443,10 +443,7 @@ def _require_current_key(head: Record, kid: str) -> None:
-     `SchemaError` for a `kid` outside its rule when the head is a rotation. Compares names
-     only: does not read the keyring, and does not check that the signer holds the key.
+@@ -452,10 +452,7 @@ def _require_current_key(head: Record, kid: str) -> None:
+     holds the key.
      """
+     named = _new_kid_hash(kid)
 -    if head.type == "rotation":
--        current = head.cart_hash == _new_kid_hash(kid)
+-        current = head.cart_hash == named
 -    else:
 -        current = head.kid == kid
 +    current = head.kid == kid

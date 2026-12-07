@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 8181597..1205298 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -456,7 +456,7 @@ def _require_current_key(head: Record, kid: str) -> None:
+         current = head.cart_hash == named
+     else:
+         current = head.kid == kid
+-    if not current:
++    if not current and head.type != "boot":
+         raise LogUnavailable("the signer is not the log's current key")
+ 
+ 
