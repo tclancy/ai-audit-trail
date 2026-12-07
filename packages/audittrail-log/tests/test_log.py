@@ -1682,11 +1682,17 @@ def test_a_consumer_takes_the_new_keys_receipt_and_refuses_the_retired_keys(
 def test_rotate_key_refuses_a_signer_with_the_current_kid(
     tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
 ) -> None:
-    """The same signer, and another object with the same kid: refused, nothing written, and
-    the log goes on under the key it had. After a rotation the new kid is the current one."""
+    """The same signer, and other objects with the same kid: refused, nothing written, and
+    the log goes on under the key it had. After a rotation the new kid is the current one.
+
+    One kid is put together here, so it is equal to the current one and not the same object:
+    the comparison is of the text.
+    """
     log = open_log(tmp_path, signer)
     before = lines_of(tmp_path)
-    for same in (signer, NamedSigner("gate-test-1")):
+    built = "".join(["gate-test-", "1"])
+    assert built == signer.kid and built is not signer.kid
+    for same in (signer, NamedSigner("gate-test-1"), NamedSigner(built)):
         with pytest.raises(LogUnavailable, match="the new signer has the current kid"):
             log.rotate_key(same)  # type: ignore[arg-type]
     assert lines_of(tmp_path) == before
@@ -1697,6 +1703,16 @@ def test_rotate_key_refuses_a_signer_with_the_current_kid(
         log.rotate_key(next_signer)
     assert lines_of(tmp_path) == held
     assert log.record(approve()).entry.kid == "gate-test-2"
+
+
+class UncomparableKid:
+    """A `kid` that is not a string and raises when compared with anything."""
+
+    def __eq__(self, other: object) -> bool:
+        """Raise, as an object from a careless signer library might."""
+        raise RuntimeError("planted")
+
+    __hash__ = None  # type: ignore[assignment]
 
 
 class RaisingKid:
@@ -1719,8 +1735,10 @@ class RaisingKid:
         pytest.param(lambda: NamedSigner(""), id="empty kid"),
         pytest.param(lambda: NamedSigner(2), id="kid not a string"),
         pytest.param(lambda: NamedSigner(None), id="kid None"),
+        pytest.param(lambda: NamedSigner(UncomparableKid()), id="kid that cannot be compared"),
         pytest.param(RaisingKid, id="kid raises"),
         pytest.param(object, id="no kid at all"),
+        pytest.param(lambda: None, id="no signer"),
     ],
 )
 def test_rotate_key_refuses_a_signer_whose_kid_cannot_be_named(
@@ -1728,7 +1746,9 @@ def test_rotate_key_refuses_a_signer_whose_kid_cannot_be_named(
 ) -> None:
     """Each is `LogUnavailable` with nothing written, and the old key stays in use.
 
-    The signers are built here, not at collection, because a dev signer needs the fixture.
+    `None` in place of a signer is one of them: no rotation record is written that names no
+    key, which nothing could write after. The signers are built here, not at collection,
+    because a dev signer needs the fixture.
     """
     log = open_log(tmp_path, signer)
     before = lines_of(tmp_path)
@@ -1736,6 +1756,8 @@ def test_rotate_key_refuses_a_signer_whose_kid_cannot_be_named(
         log.rotate_key(bad())  # type: ignore[arg-type]
     assert lines_of(tmp_path) == before
     assert log.record(approve()).entry.kid == "gate-test-1"
+    assert log.rotate_key(SoftwareSigner("gate-test-2", seed("gate-test-2"))).entry.seq == 2
+    assert log.record(approve()).entry.kid == "gate-test-2"
 
 
 def test_a_rotation_that_fails_leaves_the_old_key_in_use(
@@ -1857,32 +1879,175 @@ def test_a_log_whose_head_is_a_rotation_reopens_only_under_the_key_it_names(
         assert_signed(record)
 
 
+def log_with_head(head: str, log_dir: Path, signer: object) -> Log:
+    """A Log under `signer` whose last record on disk has type `head`."""
+    log = open_log(log_dir, signer)  # type: ignore[arg-type]
+    if head == "decision":
+        log.record(approve())
+    if head == "heartbeat":
+        log.heartbeat()
+    assert records_of(log_dir)[-1].type == head
+    return log
+
+
+HEADS = ["boot", "decision", "heartbeat"]
+"""Head types whose own `kid` is the current key. A `rotation` head has its own tests."""
+
+
+@pytest.mark.parametrize("head", HEADS)
 def test_a_log_does_not_open_under_a_key_no_rotation_named(
-    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, head: str
 ) -> None:
     """The head is gate-test-1's and no rotation was written: gate-test-2 is refused, so a
-    kid never changes on disk without a rotation record before it."""
-    open_log(tmp_path, signer).record(approve())
+    kid never changes on disk without a rotation record before it. Whatever the head is."""
+    log_with_head(head, tmp_path, signer)
     before = lines_of(tmp_path)
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
         open_log(tmp_path, next_signer)
     assert lines_of(tmp_path) == before
 
 
+@pytest.mark.parametrize("head", HEADS)
 def test_a_signer_whose_kid_changes_under_an_open_log_is_refused(
-    tmp_path: Path, signer: SoftwareSigner
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, head: str
 ) -> None:
-    """Every write checks the kid, not only the first: a signer that starts to report
-    another kid writes nothing, and writes again once it reports the log's key."""
+    """Every write checks the kid, not only the first, and a rotation is a write: a signer
+    that starts to report another kid writes nothing, and writes again once it reports the
+    log's key."""
     drifting = NamedSigner("gate-test-1")
-    log = open_log(tmp_path, drifting)  # type: ignore[arg-type]
-    log.record(approve())
+    log = log_with_head(head, tmp_path, drifting)
     before = lines_of(tmp_path)
-    drifting.kid = "gate-test-2"
+    drifting.kid = "gate-test-9"
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
         log.record(approve())
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
         log.heartbeat()
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        log.rotate_key(next_signer)
     assert lines_of(tmp_path) == before
     drifting.kid = "gate-test-1"
     assert log.record(approve()).entry.seq == len(before)
+
+
+@pytest.mark.parametrize("head", [*HEADS, "rotation"])
+def test_a_current_kid_that_cannot_be_compared_is_log_unavailable(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, head: str
+) -> None:
+    """The signer's kid turns into an object whose `==` raises: every write is
+    `LogUnavailable`, not that object's own exception, and nothing is written."""
+    if head == "rotation":
+        drifting = NamedSigner("gate-test-2")
+        log = open_log(tmp_path, signer)
+        log.rotate_key(drifting)  # type: ignore[arg-type]
+    else:
+        drifting = NamedSigner("gate-test-1")
+        log = log_with_head(head, tmp_path, drifting)
+    before = lines_of(tmp_path)
+    drifting.kid = UncomparableKid()
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    with pytest.raises(LogUnavailable):
+        log.heartbeat()
+    with pytest.raises(LogUnavailable):
+        log.rotate_key(next_signer)
+    assert lines_of(tmp_path) == before
+
+
+class ChangingKid:
+    """gate-test-1's key reporting `gate-test-1` for its first `reads` reads of `kid`, and
+    `gate-test-2` on every read after."""
+
+    def __init__(self, reads: int) -> None:
+        """Wrap a dev signer; nothing read yet."""
+        self._inner = SoftwareSigner("gate-test-1", seed("gate-test-1"))
+        self._left = reads
+
+    @property
+    def kid(self) -> str:
+        """Report the first kid while reads are left, then the second."""
+        self._left -= 1
+        return "gate-test-1" if self._left >= 0 else "gate-test-2"
+
+    def sign(self, domain: bytes, data: bytes) -> bytes:
+        """Sign with gate-test-1's key."""
+        return self._inner.sign(domain, data)
+
+
+@pytest.mark.parametrize("reads", [1, 2, 3, 4, 5])
+def test_the_kid_a_record_carries_is_the_one_that_was_checked(
+    tmp_path: Path, signer: SoftwareSigner, reads: int
+) -> None:
+    """A signer whose kid changes after any number of reads never puts the other kid on
+    disk: the kid is read once for each write, checked, and that same value is written."""
+    log = open_log(tmp_path, ChangingKid(reads))  # type: ignore[arg-type]
+    for _ in range(reads - 1):
+        log.record(approve())
+    for _ in range(3):
+        with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+            log.record(approve())
+    records = records_of(tmp_path)
+    assert len(records) == reads
+    assert {r.kid for r in records} == {"gate-test-1"}
+
+
+# --- a rotation that fails at the write ------------------------------------------
+
+
+def test_a_rotation_whose_write_raises_leaves_the_old_key_writing(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    next_signer: SoftwareSigner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`os.write` raises, so no rotation line is on disk: the signer is not changed, and
+    the next record is written by the old key."""
+    log = open_log(tmp_path, signer)
+    before = lines_of(tmp_path)
+
+    def refuse(fd: int, data: bytes) -> int:
+        """Raise as a full disk does."""
+        raise OSError("planted")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", refuse)
+        with pytest.raises(LogUnavailable):
+            log.rotate_key(next_signer)
+    assert lines_of(tmp_path) == before
+    assert log.record(approve()).entry.kid == "gate-test-1"
+    assert_signed(records_of(tmp_path)[-1])
+
+
+def test_a_rotation_whose_fsync_raises_is_on_disk_and_this_writer_stops(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    next_signer: SoftwareSigner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The line is written and `fsync` raises: no receipt, and the rotation is the head.
+
+    This `Log` did not see the write succeed, so it refuses every later write, as after any
+    such failure. The log is rotated all the same: it reopens under the new key only.
+    """
+    log = open_log(tmp_path, signer)
+
+    def refuse(fd: int) -> None:
+        """Raise as a failing disk does."""
+        raise OSError("planted")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", refuse)
+        with pytest.raises(LogUnavailable):
+            log.rotate_key(next_signer)
+    head = records_of(tmp_path)[-1]
+    assert (head.type, head.kid, head.cart_hash) == (
+        "rotation",
+        "gate-test-1",
+        new_kid_hash("gate-test-2"),
+    )
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
+        log.record(approve())
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        open_log(tmp_path, signer)
+    assert lines_of(tmp_path) == before
+    assert open_log(tmp_path, next_signer).record(approve()).entry.kid == "gate-test-2"

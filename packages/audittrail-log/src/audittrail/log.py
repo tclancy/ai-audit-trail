@@ -223,13 +223,14 @@ class Log:
         """Append one rotation record signed by the current key, then sign with `new_signer`.
 
         The record names the new signer's `kid` in `cart_hash` (SPEC §3.4) and is the last
-        the old key signs; every later record is signed by `new_signer`. Raises
-        `LogUnavailable` on any failure, as `record` does, and also when the new `kid` is the
-        current one, breaks its SPEC §3.1 rule, or cannot be read; the old key then stays in
-        use. Does not touch the keyring: until an operator closes the old key's window at this
-        record's `seq` and opens the new key's at the next, the verifier and every consumer
-        refuse what the new key signs. Does not ask `new_signer` to sign anything first, and
-        does not know whether its `kid` was used in this log before.
+        the old signer signs; every later record is signed by `new_signer`. Raises
+        `LogUnavailable` on any failure, as `record` does, and also when there is no new
+        signer, or its `kid` is the current one, breaks its SPEC §3.1 rule, or cannot be read;
+        the old key then stays in use. Does not touch the keyring: until an operator closes
+        the old key's window at this record's `seq` and opens the new key's at the next, the
+        verifier fails the log. Does not ask `new_signer` to sign anything first. Does not
+        know whether its `kid` was used in this log before: a keyring gives a `kid` one
+        window, so a log rotated back to an earlier `kid` cannot be verified.
         """
         return self._append("rotation", self._rotation_fields(), next_signer=new_signer)
 
@@ -253,7 +254,9 @@ class Log:
             return
         with self._lock:
             try:
-                line = self._signed_line("boot", self._boot_fields(), seq=0, prev=ZERO_HASH)
+                line = self._signed_line(
+                    "boot", self._boot_fields(), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
+                )
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot build genesis: {e}") from e
             _create_with_line(self._path, line)
@@ -328,9 +331,11 @@ class Log:
         failure came after the write; it is then the head and this writer refuses to go on.
         A heartbeat is given the count of decisions here, and the count moves here, both
         under the lock and only once the line is written. The signer must be the log's
-        current key on every call. `next_signer` is given only for a rotation record: the
-        record names its `kid`, the current signer signs the record, and `next_signer`
-        replaces it under the lock once the line is written and not before.
+        current key on every call, and its `kid` is read once: the value checked is the
+        value written. A rotation record must come with a `next_signer`: the record names
+        its `kid`, the current signer signs the record, and `next_signer` replaces it under
+        the lock once the line is written and not before. For any other type `next_signer`
+        is not read.
         """
         with self._lock:
             try:
@@ -342,14 +347,14 @@ class Log:
                 head = self._require_disk_head_matches(fd)
                 kid = _kid_of(self._signer)
                 _require_current_key(head, kid)
-                if next_signer is not None:
+                if record_type == "rotation":
                     specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
                 if record_type == "boot":
                     specific = {**specific, "cart_hash": self._head_hash}
                 if record_type == "heartbeat":
                     specific = {**specific, "since_hb": self._since_hb}
                 line = self._signed_line(
-                    record_type, specific, seq=head.seq + 1, prev=self._head_hash
+                    record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                 )
                 _write_line(fd, line)
             except _WRITE_FAILURES as e:
@@ -359,7 +364,7 @@ class Log:
             entry = Record.from_line(line)
             self._head, self._head_hash = entry, _sha256_of(line)
             self._since_hb = _since_hb_after(record_type, self._since_hb)
-            if next_signer is not None:
+            if record_type == "rotation" and next_signer is not None:
                 self._signer = next_signer
             return Receipt(line, entry)
 
@@ -379,14 +384,16 @@ class Log:
         return head[0]
 
     def _signed_line(
-        self, record_type: str, specific: dict[str, Any], *, seq: int, prev: str
+        self, record_type: str, specific: dict[str, Any], *, seq: int, prev: str, kid: str
     ) -> bytes:
         """Build the full field set, sign its body, and return the canonical line (SPEC §3.2).
 
         Raises `SigningError` when the signer misbehaves, `RecordError` when the fields do not
         pass their rules or the reason is not in the reasons file, and `OSError` when
         `os.urandom` fails; every caller must turn all three into `LogUnavailable` (I2), via
-        `_WRITE_FAILURES`. Does not write, and does not read the head.
+        `_WRITE_FAILURES`. `kid` is the caller's one read of the signer's kid, so the kid a
+        caller checked is the kid written. Does not write, does not read the head, and does
+        not read the signer's kid.
         """
         ts = _ts_now()
         if self._head is not None and ts < self._head.ts:
@@ -404,7 +411,7 @@ class Log:
             "request_id": _ulid(),
             "reason_v": REASON_V,
             "since_hb": 0,
-            "kid": _kid_of(self._signer),
+            "kid": kid,
             "prev": prev,
             **specific,
         }
@@ -440,27 +447,33 @@ def _require_current_key(head: Record, kid: str) -> None:
     """Raise `LogUnavailable` unless `kid` is the key the record after `head` must carry (I14).
 
     That is the kid a head `rotation` record names, and otherwise the head's own. Raises
-    `SchemaError` for a `kid` outside its rule when the head is a rotation. Compares names
-    only: does not read the keyring, and does not check that the signer holds the key.
+    `SchemaError` for a `kid` outside its rule, before it is compared with anything.
+    Compares names only: does not read the keyring, and does not check that the signer
+    holds the key.
     """
+    named = _new_kid_hash(kid)
     if head.type == "rotation":
-        current = head.cart_hash == _new_kid_hash(kid)
+        current = head.cart_hash == named
     else:
         current = head.kid == kid
     if not current:
         raise LogUnavailable("the signer is not the log's current key")
 
 
-def _hash_of_next_kid(current_kid: str, next_signer: Signer) -> str:
+def _hash_of_next_kid(current_kid: str, next_signer: Signer | None) -> str:
     """Return the rotation `cart_hash` for `next_signer`'s kid; refuse the current kid.
 
-    Raises `LogUnavailable` when the two kids are equal, `SigningError` when the new kid
-    cannot be read, `SchemaError` when it breaks its rule. Does not ask the signer to sign.
+    Raises `SigningError` when there is no signer or its kid cannot be read, `SchemaError`
+    when the kid breaks its rule, which is checked before the kid is compared, and
+    `LogUnavailable` when the two kids are equal. Does not ask the signer to sign.
     """
+    if next_signer is None:
+        raise SigningError("a rotation needs a new signer")
     next_kid = _kid_of(next_signer)
+    named = _new_kid_hash(next_kid)
     if next_kid == current_kid:
         raise LogUnavailable("the new signer has the current kid")
-    return _new_kid_hash(next_kid)
+    return named
 
 
 def _since_hb_after(record_type: str, count: int) -> int:
