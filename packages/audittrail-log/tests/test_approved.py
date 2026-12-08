@@ -341,7 +341,7 @@ def test_rule_2_the_window_belongs_to_the_keyring_not_the_line(
 def test_rule_2_rejects_a_retired_key_even_inside_its_window(
     rotation_keyring: Keyring, clock: None
 ) -> None:
-    """seq 1 by gate-test-1 is inside 0..2, but the key is retired; grace is I14 (M2)."""
+    """seq 1 by gate-test-1 is inside 0..2, but the key is retired; no grace (issue #77)."""
     line = vector_lines("positive/rotation")[1]
     with pytest.raises(GateError, match="rule 2: kid is retired"):
         from_wire(line, rotation_keyring)
@@ -815,6 +815,12 @@ def test_keyring_loads_the_vector_files(keyring: Keyring, rotation_keyring: Keyr
     assert rotation_keyring.retired("gate-test-2") is False
     with pytest.raises(KeyringError):
         keyring.retired("gate-test-9")
+
+
+def test_a_key_retired_at_seq_0_is_retired() -> None:
+    """A window of 0..0 has a `valid_to_seq`, and 0 is as much a retirement as any other."""
+    ring = Keyring.from_bytes(key_bytes(valid_to_seq=0))
+    assert ring.retired("gate-test-1") is True
 
 
 def test_keyring_load_requires_one_canonical_line_with_newline(tmp_path: Path) -> None:

@@ -1,0 +1,16 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 8181597..d651c91 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -470,10 +470,9 @@ def _hash_of_next_kid(current_kid: str, next_signer: Signer | None) -> str:
+     if next_signer is None:
+         raise SigningError("a rotation needs a new signer")
+     next_kid = _kid_of(next_signer)
+-    named = _new_kid_hash(next_kid)
+     if next_kid == current_kid:
+         raise LogUnavailable("the new signer has the current kid")
+-    return named
++    return _new_kid_hash(next_kid)
+ 
+ 
+ def _since_hb_after(record_type: str, count: int) -> int:

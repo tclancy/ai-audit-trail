@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 96142ca..e402bae 100644
+index 8181597..a7fe4bb 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -293,8 +293,6 @@ class Log:
-                 head = self._require_disk_head_matches(fd)
+@@ -351,8 +351,6 @@ class Log:
+                     specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
                  if record_type == "boot":
                      specific = {**specific, "cart_hash": self._head_hash}
 -                if record_type == "heartbeat":
 -                    specific = {**specific, "since_hb": self._since_hb}
                  line = self._signed_line(
-                     record_type, specific, seq=head.seq + 1, prev=self._head_hash
+                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                  )

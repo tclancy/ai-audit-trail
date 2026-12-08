@@ -6,8 +6,8 @@ canonical, schema valid with a reason the reasons file lists, and approve (1), s
 current gate key (2), this log (3), this app (4), bound to the Candidate in hand (5), fresh
 (6), and never acted on before (7). Any failure is
 `GateError` and nothing is recorded as seen. Not here: rule 8, the consumer's own action log,
-which is the consumer's; and retired-key grace (`grace_s`, I14, M2), until which a retired
-key is refused outright.
+which is the consumer's; and any grace for a retired key: a key the keyring retires is
+refused outright (I14; issue #77).
 """
 
 from __future__ import annotations
@@ -202,8 +202,8 @@ def _rule_1_canonical_approve(line: bytes, reasons: Reasons) -> Record:
 def _rule_2_signed_by_current_gate_key(record: Record, keyring: Keyring) -> None:
     """Signature under the gate key for `kid` within its window, and the key is not retired.
 
-    Applies no grace to a retired key (I14, M2). A record from another log than the keyring's
-    is refused here, before rule 3 compares either with the consumer's own `log_id`.
+    Applies no grace to a retired key (I14; issue #77). A record from another log than the
+    keyring's is refused here, before rule 3 compares either with the consumer's own `log_id`.
     """
     try:
         keyring.check_record_signature(record)
