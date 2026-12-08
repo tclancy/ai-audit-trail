@@ -3,14 +3,15 @@
 
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
-`fsync`s it. Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
+`fsync`s it. A record that follows a full file is written as the first line of a new file
+(SPEC §3.6). Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
 exact guarantee: a line for which `record()`, `heartbeat()` or `rotate_key()` raised may
 still be on disk, complete and correctly chained, with no receipt issued; a short write (disk
 full, size limit) can leave partial bytes that every writer then refuses until M2's torn-line
 discard. Every write also requires the signer to be the log's current key (I14). Does not
 read or write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
-Not here yet: anchors, file rotation (a directory with more than the first file is refused),
-the torn-line discard, and the boot self-check through the verifier (M2, M3).
+Not here yet: anchors, the torn-line discard, and the boot self-check through the verifier
+(M2, M3).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import dataclasses
 import fcntl
 import hashlib
 import os
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -51,6 +53,9 @@ BOOT_CONFIG_TEMPLATE = (
 """SPEC §3.4: the ASCII string whose sha256 a boot record carries in `oracle_ref`."""
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+_FIRST_SEQ = re.compile(r"[0-9]{16}")
+"""SPEC §3.6: the `first_seq` part of a log file's name, `<log_id>.<first_seq:016d>.jsonl`."""
 
 _WRITE_FAILURES = (OSError, RecordError, SigningError)
 """What genesis and `_append` turn into `LogUnavailable` (I2). One tuple, so they cannot drift."""
@@ -148,12 +153,17 @@ class Log:
         heartbeat_s: int = 60,
         anchor_every: int = 1000,
         anchor_max_s: int = 900,
+        records_per_file: int = 1_000_000,
     ) -> None:
         """Validate the identity values, read the head from disk, and write the boot record.
 
-        Genesis happens only when no log file exists for `log_id`. An existing file whose last
-        line is not a complete, valid record is refused, and so is a directory holding any file
-        for `log_id` other than the first (file rotation is M2). `reasons` is asked before every
+        Genesis happens only when no log file exists for `log_id`. Otherwise the log goes on
+        in its newest file, the one with the greatest `first_seq` in its name, whether or not
+        the earlier files are still in the directory. A newest file whose last line is not a
+        complete, valid record is refused, and so is any file for `log_id` whose name is not
+        `<log_id>.<16 digits>.jsonl`. A file holds `records_per_file` records; the record
+        after that is the first line of the next file (SPEC §3.6, issue #79), and the value
+        may differ from one opening to the next. `reasons` is asked before every
         record is signed, and once at the start, before anything is read, drawn or written,
         for the five reasons a `Log` writes on
         its own: a reasons file without each of them at `REASON_V` opens no log, so a gate
@@ -161,16 +171,18 @@ class Log:
         existing log `signer` must be the log's current key, by `kid`: the head's, or the one
         a head `rotation` record names (I14); any other opens nothing and writes nothing.
         Does not compare key bytes, only the `kid`: a different key under the same `kid` is
-        the verifier's to catch. Does not verify the chain behind the head and does not read
-        the anchor sink; those checks are the verifier's.
+        the verifier's to catch. Does not verify the chain behind the head, does not read any
+        file but the newest or any line of it but the last, and does not read the anchor
+        sink; those checks are the verifier's.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
         _require_own_reasons(reasons)
         _check_identity(log_id, actor, template_hash, model_id, policy_hash)
-        _check_cadence(heartbeat_s, anchor_every, anchor_max_s)
+        _check_cadence(heartbeat_s, anchor_every, anchor_max_s, records_per_file)
         self._dir = Path(directory)
-        self._path = self._dir / f"{log_id}.{0:016d}.jsonl"
+        self._path = self._dir / _file_name(log_id, 0)
+        self._records_per_file = records_per_file
         self._log_id = log_id
         self._signer = signer
         self._reasons = reasons
@@ -235,21 +247,15 @@ class Log:
         return self._append("rotation", self._rotation_fields(), next_signer=new_signer)
 
     def _write_boot(self) -> None:
-        """Create the file with a genesis boot, or append a boot adopting the head on disk.
+        """Create the first file with a genesis boot, or append a boot adopting the head on disk.
 
-        Refuses a directory with any other file for this log_id. The existing-file path goes
-        through `_append`, so the head is read under the lock like every other write. A path
-        `glob` refuses as a `ValueError` (an embedded NUL, on 3.13) is `LogUnavailable` like a
-        directory it cannot read.
+        With any file for this log_id in the directory there is no genesis: the newest file
+        becomes this writer's, and the boot goes through `_append`, so the head is read
+        under the lock like every other write. Does not require the first file to be there.
         """
-        try:
-            others = [p for p in self._dir.glob(f"{self._log_id}.*.jsonl") if p != self._path]
-            exists = self._path.exists()
-        except (OSError, ValueError) as e:
-            raise LogUnavailable(f"cannot read the log directory: {e}") from e
-        if others:
-            raise LogUnavailable("the directory holds more than the first log file")
-        if exists:
+        files = _log_files(self._dir, self._log_id)
+        if files:
+            self._path = files[-1][1]
             self._append("boot", self._boot_fields())
             return
         with self._lock:
@@ -329,6 +335,10 @@ class Log:
 
         Raises `LogUnavailable` on any failure. A line may be on disk without a receipt if the
         failure came after the write; it is then the head and this writer refuses to go on.
+        The file locked must be the log's newest once the lock is held: a later file means
+        another writer went on. When that file already holds `records_per_file` records the
+        line is written as the first line of the next file, with the lock on the old file
+        still held, and the next file becomes this writer's only once that has succeeded.
         A heartbeat is given the count of decisions here, and the count moves here, both
         under the lock and only once the line is written. The signer must be the log's
         current key on every call, and its `kid` is read once: the value checked is the
@@ -344,7 +354,9 @@ class Log:
                 raise LogUnavailable(f"cannot open the log: {e}") from e
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
+                first_seq = self._require_newest_file()
                 head = self._require_disk_head_matches(fd)
+                path = self._path
                 kid = _kid_of(self._signer)
                 _require_current_key(head, kid)
                 if record_type == "rotation":
@@ -356,17 +368,33 @@ class Log:
                 line = self._signed_line(
                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                 )
-                _write_line(fd, line)
+                if _records_held(first_seq, head) >= self._records_per_file:
+                    path = self._dir / _file_name(self._log_id, head.seq + 1)
+                    _start_next_file(fd, path, line)
+                else:
+                    _write_line(fd, line)
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot append to the log: {e}") from e
             finally:
                 _close(fd)
             entry = Record.from_line(line)
+            self._path = path
             self._head, self._head_hash = entry, _sha256_of(line)
             self._since_hb = _since_hb_after(record_type, self._since_hb)
             if record_type == "rotation" and next_signer is not None:
                 self._signer = next_signer
             return Receipt(line, entry)
+
+    def _require_newest_file(self) -> int:
+        """Return the `first_seq` in the name of this writer's file; raise unless it is the newest.
+
+        Reads the directory, so the caller must hold the lock on the file first: the next
+        file is only ever created under that lock. Compares names. Does not open any file.
+        """
+        files = _log_files(self._dir, self._log_id)
+        if not files or files[-1][1].name != self._path.name:
+            raise LogUnavailable("this writer's file is not the log's newest file")
+        return files[-1][0]
 
     def _require_disk_head_matches(self, fd: int) -> Record:
         """Return the head record on disk; raise unless it is the one this writer last wrote.
@@ -536,15 +564,72 @@ def _check_identity(
         validate_string_field(name, value)
 
 
-def _check_cadence(heartbeat_s: int, anchor_every: int, anchor_max_s: int) -> None:
+def _check_cadence(
+    heartbeat_s: int, anchor_every: int, anchor_max_s: int, records_per_file: int
+) -> None:
     """Raise `SchemaError` unless each cadence value is a positive int below 2^53. Nothing more."""
     for name, value in (
         ("heartbeat_s", heartbeat_s),
         ("anchor_every", anchor_every),
         ("anchor_max_s", anchor_max_s),
+        ("records_per_file", records_per_file),
     ):
         if type(value) is not int or not 0 < value < 2**53:
             raise SchemaError(f"{name}: not a positive integer below 2^53")
+
+
+def _file_name(log_id: str, first_seq: int) -> str:
+    """Return the SPEC §3.6 name of the log file whose first record is `first_seq`.
+
+    Sixteen digits hold every `seq` a record can carry, which is below 2^53. Does not check
+    either value.
+    """
+    return f"{log_id}.{first_seq:016d}.jsonl"
+
+
+def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
+    """Return `(first_seq, path)` for each file of this log in the directory, oldest first.
+
+    A file of this log is one named `<log_id>.<anything>.jsonl`; `log_id` holds no `.`, so
+    no other log's file matches. Raises `LogUnavailable` when the directory cannot be read,
+    a path `glob` refuses as a `ValueError` (an embedded NUL, on 3.13) included, and when
+    the middle of any such name is not exactly sixteen ASCII digits: a file that cannot be
+    placed in order is not skipped. Does not open a file and does not require the numbers
+    to start at 0 or to agree with what the files hold.
+    """
+    try:
+        paths = list(directory.glob(f"{log_id}.*.jsonl"))
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"cannot read the log directory: {e}") from e
+    files: list[tuple[int, Path]] = []
+    for path in paths:
+        digits = path.name.removeprefix(f"{log_id}.").removesuffix(".jsonl")
+        if _FIRST_SEQ.fullmatch(digits) is None:
+            raise LogUnavailable("the directory holds a log file with a malformed name")
+        files.append((int(digits), path))
+    return sorted(files)
+
+
+def _records_held(first_seq: int, head: Record) -> int:
+    """Return how many records a file named for `first_seq` holds when `head` is its last.
+
+    Counts from the two numbers alone and does not read the file. Raises `LogUnavailable`
+    when the head's `seq` is below the name's, which no file `Log` wrote can show.
+    """
+    if head.seq < first_seq:
+        raise LogUnavailable("the log file is named for a seq past its head")
+    return head.seq - first_seq + 1
+
+
+def _start_next_file(old_fd: int, path: Path, line: bytes) -> None:
+    """Fsync the old file, then create the next file with `line` in it (SPEC §3.6).
+
+    Raises `OSError` when the old file cannot be fsynced, before anything is created, and
+    `LogUnavailable` when the new file cannot be created, written or its directory fsynced.
+    Writes no record of its own to either file and does not close `old_fd`.
+    """
+    os.fsync(old_fd)
+    _create_with_line(path, line)
 
 
 def _read_head_fd(fd: int) -> tuple[Record, str] | None:
@@ -577,7 +662,7 @@ def _create_with_line(path: Path, line: bytes) -> None:
     try:
         _write_line(fd, line)
     except OSError as e:
-        raise LogUnavailable(f"cannot write genesis: {e}") from e
+        raise LogUnavailable(f"cannot write the file's first line: {e}") from e
     finally:
         _close(fd)
     try:
