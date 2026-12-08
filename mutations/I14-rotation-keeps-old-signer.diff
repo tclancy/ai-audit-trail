@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 0f53edb..99690d0 100644
+index e8f5ac6..6f54c2d 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -381,8 +381,6 @@ class Log:
+@@ -375,8 +375,6 @@ class Log:
              self._path = path
              self._head, self._head_hash = entry, _sha256_of(line)
              self._since_hb = _since_hb_after(record_type, self._since_hb)
@@ -10,4 +10,4 @@ index 0f53edb..99690d0 100644
 -                self._signer = next_signer
              return Receipt(line, entry)
  
-     def _require_newest_file(self) -> int:
+     def _write_after(self, fd: int, first_seq: int, head: Record, line: bytes) -> Path:

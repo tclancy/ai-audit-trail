@@ -1,12 +1,12 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 0f53edb..1cccfcf 100644
+index e8f5ac6..3be5f92 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -370,6 +370,7 @@ class Log:
-                 )
-                 if _records_held(first_seq, head) >= self._records_per_file:
-                     path = self._dir / _file_name(self._log_id, head.seq + 1)
-+                    self._path = path
-                     _start_next_file(fd, path, line)
-                 else:
-                     _write_line(fd, line)
+@@ -392,6 +392,7 @@ class Log:
+             _write_line(fd, line)
+             return self._path
+         path = self._dir / _file_name(self._log_id, head.seq + 1)
++        self._path = path
+         _start_next_file(fd, path, line)
+         return path
+ 

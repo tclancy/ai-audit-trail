@@ -1,16 +1,16 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 0f53edb..e7052cd 100644
+index e8f5ac6..5385395 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -597,10 +597,7 @@ def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
-     placed in order is not skipped. Does not open a file and does not require the numbers
-     to start at 0 or to agree with what the files hold.
+@@ -609,10 +609,7 @@ def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
+     nothing for one, which is why it is not used here). Does not open a file and does not
+     require the numbers to start at 0 or to agree with what the files hold.
      """
 -    try:
--        paths = list(directory.glob(f"{log_id}.*.jsonl"))
+-        names = os.listdir(directory)
 -    except (OSError, ValueError) as e:
 -        raise LogUnavailable(f"cannot read the log directory: {e}") from e
-+    paths = list(directory.glob(f"{log_id}.*.jsonl"))
++    names = os.listdir(directory)
+     start, end = f"{log_id}.", ".jsonl"
      files: list[tuple[int, Path]] = []
-     for path in paths:
-         digits = path.name.removeprefix(f"{log_id}.").removesuffix(".jsonl")
+     for name in names:

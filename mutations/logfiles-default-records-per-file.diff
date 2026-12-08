@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..2356857 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -153,7 +153,7 @@ class Log:
+         heartbeat_s: int = 60,
+         anchor_every: int = 1000,
+         anchor_max_s: int = 900,
+-        records_per_file: int = 1_000_000,
++        records_per_file: int = 1_000,
+     ) -> None:
+         """Validate the identity values, read the head from disk, and write the boot record.
+ 

@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..ce5a341 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -621,7 +621,7 @@ def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
+         if _FIRST_SEQ.fullmatch(name[len(start) : -len(end)]) is None:
+             raise LogUnavailable("the directory holds a log file with a malformed name")
+         files.append((int(name[len(start) : -len(end)]), directory / name))
+-    return sorted(files)
++    return sorted(files, key=lambda f: str(f[0]))
+ 
+ 
+ def _records_held(first_seq: int, head: Record) -> int:

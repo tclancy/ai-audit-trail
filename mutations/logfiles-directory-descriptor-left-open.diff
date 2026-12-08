@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..d257d9e 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -684,7 +684,7 @@ def _create_with_line(path: Path, line: bytes) -> None:
+         try:
+             os.fsync(dir_fd)
+         finally:
+-            os.close(dir_fd)
++            pass
+     except OSError as e:
+         raise LogUnavailable(f"cannot fsync the log directory: {e}") from e
+ 
