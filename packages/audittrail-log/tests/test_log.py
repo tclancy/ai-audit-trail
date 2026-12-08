@@ -1093,10 +1093,44 @@ def test_an_unsearchable_directory_is_log_unavailable(
 def test_a_directory_path_with_a_nul_is_log_unavailable(
     tmp_path: Path, signer: SoftwareSigner
 ) -> None:
-    """A path `os.open` refuses with ValueError is LogUnavailable, and nothing is created."""
+    """A path `os.listdir` refuses with ValueError is LogUnavailable, and nothing is created."""
     with pytest.raises(LogUnavailable):
         open_log(tmp_path / "a\0b", signer)
     assert not list(tmp_path.iterdir())
+
+
+def test_a_create_that_refuses_the_path_is_log_unavailable(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`os.open` raising ValueError at the create is LogUnavailable, at genesis and at the
+    next file, and nothing is created.
+
+    Planted: the listing meets a NUL in the directory's path first, so no real path reaches
+    the create with one.
+    """
+    planted = ValueError("open: embedded null character in path")
+    real_open = os.open
+
+    def refuse_creates(path: typing.Any, flags: int, mode: int = 0o777) -> int:
+        """Refuse a create the way `os.open` does for a NUL; open anything else."""
+        if flags & os.O_CREAT:
+            raise planted
+        return real_open(path, flags, mode)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", refuse_creates)
+        with pytest.raises(LogUnavailable) as caught:
+            open_log(tmp_path, signer)
+    assert planted in causes_of(caught.value)
+    assert not list(tmp_path.iterdir())
+    log = open_log_with(tmp_path, signer, records_per_file=1)
+    before = lines_of(tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", refuse_creates)
+        with pytest.raises(LogUnavailable) as caught:
+            log.record(approve())
+    assert planted in causes_of(caught.value)
+    assert lines_of(tmp_path) == before
 
 
 def test_a_listing_that_refuses_the_path_is_log_unavailable(
