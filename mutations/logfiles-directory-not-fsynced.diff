@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..b86726c 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -668,7 +668,7 @@ def _create_with_line(path: Path, line: bytes) -> None:
+     try:
+         dir_fd = os.open(path.parent, os.O_RDONLY)
+         try:
+-            os.fsync(dir_fd)
++            pass
+         finally:
+             os.close(dir_fd)
+     except OSError as e:

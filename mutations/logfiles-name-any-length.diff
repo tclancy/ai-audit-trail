@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..33d0476 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -54,7 +54,7 @@ BOOT_CONFIG_TEMPLATE = (
+ 
+ _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+ 
+-_FIRST_SEQ = re.compile(r"[0-9]{16}")
++_FIRST_SEQ = re.compile(r"[0-9]+")
+ """SPEC §3.6: the `first_seq` part of a log file's name, `<log_id>.<first_seq:016d>.jsonl`."""
+ 
+ _WRITE_FAILURES = (OSError, RecordError, SigningError)

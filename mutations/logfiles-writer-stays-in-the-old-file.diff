@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..4cf7f3b 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -378,7 +378,6 @@ class Log:
+             finally:
+                 _close(fd)
+             entry = Record.from_line(line)
+-            self._path = path
+             self._head, self._head_hash = entry, _sha256_of(line)
+             self._since_hb = _since_hb_after(record_type, self._since_hb)
+             if record_type == "rotation" and next_signer is not None:

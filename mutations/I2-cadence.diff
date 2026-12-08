@@ -1,12 +1,12 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 4dd9126..bb616ff 100644
+index 0f53edb..7859c56 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -162,7 +162,6 @@ class Log:
+@@ -179,7 +179,6 @@ class Log:
              raise TypeError("reasons: not a Reasons")
          _require_own_reasons(reasons)
          _check_identity(log_id, actor, template_hash, model_id, policy_hash)
--        _check_cadence(heartbeat_s, anchor_every, anchor_max_s)
+-        _check_cadence(heartbeat_s, anchor_every, anchor_max_s, records_per_file)
          self._dir = Path(directory)
-         self._path = self._dir / f"{log_id}.{0:016d}.jsonl"
-         self._log_id = log_id
+         self._path = self._dir / _file_name(log_id, 0)
+         self._records_per_file = records_per_file

@@ -1,12 +1,12 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 8181597..6be7d4d 100644
+index 0f53edb..872a82d 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -356,6 +356,7 @@ class Log:
+@@ -368,6 +368,7 @@ class Log:
                  line = self._signed_line(
                      record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                  )
 +                self._signer = next_signer or self._signer
-                 _write_line(fd, line)
-             except _WRITE_FAILURES as e:
-                 raise LogUnavailable(f"cannot append to the log: {e}") from e
+                 if _records_held(first_seq, head) >= self._records_per_file:
+                     path = self._dir / _file_name(self._log_id, head.seq + 1)
+                     _start_next_file(fd, path, line)

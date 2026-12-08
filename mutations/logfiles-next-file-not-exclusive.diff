@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..0839ac9 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -656,7 +656,7 @@ def _create_with_line(path: Path, line: bytes) -> None:
+     other path it cannot create. Does not remove the file if the write after the create fails.
+     """
+     try:
+-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
++        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+     except (OSError, ValueError) as e:
+         raise LogUnavailable(f"cannot create the log: {e}") from e
+     try:

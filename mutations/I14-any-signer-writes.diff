@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 8181597..b44bc78 100644
+index 0f53edb..6c705f7 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -346,7 +346,6 @@ class Log:
-                 fcntl.flock(fd, fcntl.LOCK_EX)
+@@ -358,7 +358,6 @@ class Log:
                  head = self._require_disk_head_matches(fd)
+                 path = self._path
                  kid = _kid_of(self._signer)
 -                _require_current_key(head, kid)
                  if record_type == "rotation":
