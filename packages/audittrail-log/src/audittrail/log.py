@@ -336,9 +336,8 @@ class Log:
         Raises `LogUnavailable` on any failure. A line may be on disk without a receipt if the
         failure came after the write; it is then the head and this writer refuses to go on.
         The file locked must be the log's newest once the lock is held: a later file means
-        another writer went on. When that file already holds `records_per_file` records the
-        line is written as the first line of the next file, with the lock on the old file
-        still held, and the next file becomes this writer's only once that has succeeded.
+        another writer went on. The line goes where `_write_after` puts it, and that file
+        becomes this writer's only once the write has succeeded.
         A heartbeat is given the count of decisions here, and the count moves here, both
         under the lock and only once the line is written. The signer must be the log's
         current key on every call, and its `kid` is read once: the value checked is the
@@ -356,7 +355,6 @@ class Log:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 first_seq = self._require_newest_file()
                 head = self._require_disk_head_matches(fd)
-                path = self._path
                 kid = _kid_of(self._signer)
                 _require_current_key(head, kid)
                 if record_type == "rotation":
@@ -368,11 +366,7 @@ class Log:
                 line = self._signed_line(
                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                 )
-                if _records_held(first_seq, head) >= self._records_per_file:
-                    path = self._dir / _file_name(self._log_id, head.seq + 1)
-                    _start_next_file(fd, path, line)
-                else:
-                    _write_line(fd, line)
+                path = self._write_after(fd, first_seq, head, line)
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot append to the log: {e}") from e
             finally:
@@ -384,6 +378,22 @@ class Log:
             if record_type == "rotation" and next_signer is not None:
                 self._signer = next_signer
             return Receipt(line, entry)
+
+    def _write_after(self, fd: int, first_seq: int, head: Record, line: bytes) -> Path:
+        """Write `line` as the record after `head` and return the file it is in (SPEC §3.6).
+
+        That is the open file, named for `first_seq`, until it holds `records_per_file`
+        records; the record after that is the first line of a new file named for its own
+        `seq`, created while the caller still holds the lock on the old one. Raises `OSError`
+        or `LogUnavailable` when the line cannot be written. Does not make the new file this
+        writer's; the caller does, once this has returned.
+        """
+        if _records_held(first_seq, head) < self._records_per_file:
+            _write_line(fd, line)
+            return self._path
+        path = self._dir / _file_name(self._log_id, head.seq + 1)
+        _start_next_file(fd, path, line)
+        return path
 
     def _require_newest_file(self) -> int:
         """Return the `first_seq` in the name of this writer's file; raise unless it is the newest.
@@ -590,23 +600,27 @@ def _file_name(log_id: str, first_seq: int) -> str:
 def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
     """Return `(first_seq, path)` for each file of this log in the directory, oldest first.
 
-    A file of this log is one named `<log_id>.<anything>.jsonl`; `log_id` holds no `.`, so
-    no other log's file matches. Raises `LogUnavailable` when the directory cannot be read,
-    a path `glob` refuses as a `ValueError` (an embedded NUL, on 3.13) included, and when
-    the middle of any such name is not exactly sixteen ASCII digits: a file that cannot be
-    placed in order is not skipped. Does not open a file and does not require the numbers
-    to start at 0 or to agree with what the files hold.
+    A file of this log is any entry whose name starts `<log_id>.` and ends `.jsonl`;
+    `log_id` holds no `.`, so no other log's file is one. Raises `LogUnavailable` when the
+    directory cannot be listed, a path `os.listdir` refuses as a `ValueError` (an embedded
+    NUL) included, and when what lies between the two parts of any such name is not exactly
+    sixteen ASCII digits: a file that cannot be placed in order is not skipped. A directory
+    that cannot be listed is never taken for one that holds no log (`Path.glob` returns
+    nothing for one, which is why it is not used here). Does not open a file and does not
+    require the numbers to start at 0 or to agree with what the files hold.
     """
     try:
-        paths = list(directory.glob(f"{log_id}.*.jsonl"))
+        names = os.listdir(directory)
     except (OSError, ValueError) as e:
         raise LogUnavailable(f"cannot read the log directory: {e}") from e
+    start, end = f"{log_id}.", ".jsonl"
     files: list[tuple[int, Path]] = []
-    for path in paths:
-        digits = path.name.removeprefix(f"{log_id}.").removesuffix(".jsonl")
-        if _FIRST_SEQ.fullmatch(digits) is None:
+    for name in names:
+        if not (name.startswith(start) and name.endswith(end)):
+            continue
+        if _FIRST_SEQ.fullmatch(name[len(start) : -len(end)]) is None:
             raise LogUnavailable("the directory holds a log file with a malformed name")
-        files.append((int(digits), path))
+        files.append((int(name[len(start) : -len(end)]), directory / name))
     return sorted(files)
 
 
