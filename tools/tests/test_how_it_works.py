@@ -41,6 +41,16 @@ def table_ids(number: int, letter: str) -> list[str]:
     return re.findall(rf"^\| ({letter}\d+)[ |]", section(number), re.MULTILINE)
 
 
+def reference_panel() -> str:
+    """Return the page's reference panel, from its opening tag to the first `</section>` after it.
+
+    It does not parse HTML, and raises if the panel is absent.
+    """
+    found = re.search(r'<section class="panel" id="p-reference">.*?</section>', PAGE, re.DOTALL)
+    assert found is not None, "the page has no reference panel"
+    return found.group(0)
+
+
 EXPECTED = {
     "check": (numbered_items(5), 10),
     "rule": (numbered_items(6), 8),
@@ -64,8 +74,12 @@ def test_the_spec_is_read(kind: str) -> None:
     "anchor", [f"{kind}-{i}" for kind, (ids, _) in sorted(EXPECTED.items()) for i in ids]
 )
 def test_the_page_has_a_row_for_each_spec_id(anchor: str) -> None:
-    """The page holds exactly one element whose id names this check, rule, invariant or attacker."""
+    """The page holds exactly one element whose id names this id, and it is in the reference panel.
+
+    It does not check that the row says anything true about the id.
+    """
     assert PAGE.count(f'id="{anchor}"') == 1
+    assert reference_panel().count(f'id="{anchor}"') == 1
 
 
 @pytest.mark.parametrize("token", ["http", "src=", "@import", "//"])

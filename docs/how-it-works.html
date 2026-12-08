@@ -6,490 +6,335 @@
 <title>ai-audit-trail: how it works</title>
 <style>
 :root {
-  --paper: #0d2a4a;
-  --paper-2: #123458;
-  --line: #9fd3ff;
-  --line-dim: #4f7fa8;
-  --ink: #e8f3ff;
-  --ink-dim: #a9c3dc;
-  --amber: #ffc857;
-  --red: #ff7b7b;
-  --green: #7be0a3;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --paper: #efe7d6; --card: #fffdf7; --kraft: #d9c49a; --ink: #1c2530; --soft: #5a6270;
+  --line: #c9bfa8; --accent: #1f4e79; --pass: #2c6b3f; --stop: #1f4e79; --alarm: #9a5a00;
+  --breach: #b3261e; --none: #8a8577;
+  --sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: Georgia, "Times New Roman", serif;
+  --mono: "Courier New", Courier, monospace;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0;
-  color: var(--ink);
-  font: 16px/1.55 var(--sans);
-  background-color: var(--paper);
-  background-image:
-    linear-gradient(rgba(159, 211, 255, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(159, 211, 255, 0.07) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-main { max-width: 1040px; margin: 0 auto; padding: 24px 20px 80px; }
-h1, h2, h3, .label, th, button, summary, code, .tag { font-family: var(--mono); }
-h1 { font-size: 30px; letter-spacing: 1px; margin: 12px 0 4px; }
-h2 {
-  font-size: 19px; text-transform: uppercase; letter-spacing: 2px;
-  margin: 56px 0 12px; padding: 6px 10px;
-  border: 1px solid var(--line); border-left-width: 6px; background: var(--paper-2);
-}
-h3 { font-size: 15px; margin: 20px 0 6px; color: var(--amber); }
-p { margin: 10px 0; max-width: 78ch; }
-a { color: var(--amber); }
-code { font-size: 0.9em; background: rgba(159, 211, 255, 0.12); padding: 1px 5px; border-radius: 3px; }
-.sub { color: var(--ink-dim); font-family: var(--mono); font-size: 14px; }
-.sheet {
-  border: 1px solid var(--line-dim); background: rgba(13, 42, 74, 0.86);
-  padding: 14px 16px; margin: 14px 0;
-}
-.warn { border-color: var(--amber); }
-.warn strong { color: var(--amber); }
-nav ol { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-left: 20px; font-family: var(--mono); font-size: 14px; }
-.tag {
-  display: inline-block; font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
-  padding: 1px 7px; border: 1px solid currentColor; border-radius: 2px; white-space: nowrap;
-}
-.built { color: var(--green); }
-.partly { color: var(--amber); }
-.planned { color: var(--ink-dim); border-style: dashed; }
-button {
-  font-size: 14px; color: var(--ink); background: var(--paper-2);
-  border: 1px solid var(--line); padding: 7px 12px; cursor: pointer; border-radius: 2px;
-}
-button:hover, button:focus-visible { background: #1b4674; outline: none; border-color: var(--amber); }
-button:disabled { opacity: 0.4; cursor: default; }
-table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14.5px; }
-th, td { border: 1px solid var(--line-dim); padding: 6px 9px; text-align: left; vertical-align: top; }
-th { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; background: var(--paper-2); }
-td:first-child { font-family: var(--mono); white-space: nowrap; }
-svg { width: 100%; min-width: 640px; height: auto; display: block; }
-.sheet { overflow-x: auto; }
-svg text { font-family: var(--mono); fill: var(--ink); }
-.node rect { fill: var(--paper-2); stroke: var(--line); stroke-width: 1.5; }
-.node.dashed rect { stroke-dasharray: 6 4; }
-.node .small { font-size: 11px; fill: var(--ink-dim); }
-.node.on rect { stroke: var(--amber); stroke-width: 3; fill: #24507f; }
-.wire { stroke: var(--line); stroke-width: 1.5; fill: none; }
-.wire.dashed { stroke-dasharray: 6 4; stroke: var(--line-dim); }
-.wire.on { stroke: var(--amber); stroke-width: 3; }
-.wirelabel { font-size: 11px; fill: var(--ink-dim); }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); }
+main { max-width: 1140px; margin: 0 auto; padding: 0 20px 48px; }
+code { font: 0.92em var(--mono); background: #f0e9d8; padding: 0 3px; }
+h1 { font: 700 32px/1.1 var(--serif); margin: 0; }
+h2 { font: 700 24px/1.2 var(--serif); margin: 22px 0 8px; }
+h3 { font: 700 15px/1.3 var(--sans); margin: 18px 0 6px; }
+p { margin: 6px 0; }
+.small, small { font-size: 13px; color: var(--soft); }
+button { font: inherit; cursor: pointer; }
 
-/* walk-through */
-#steps { padding-left: 22px; }
-#steps li { margin: 6px 0; padding: 4px 8px; border-left: 3px solid transparent; }
-.js #steps li { display: none; }
-.js #steps li.on { display: list-item; border-left-color: var(--amber); background: rgba(255, 200, 87, 0.08); }
-.stepbar { display: none; gap: 10px; align-items: center; margin: 10px 0; font-family: var(--mono); font-size: 14px; }
-.js .stepbar { display: flex; }
+header { position: relative; background: var(--kraft); margin: 0 -20px; padding: 10px 20px 10px 92px; border-bottom: 2px solid var(--ink); }
+header::before { content: ""; position: absolute; left: 30px; top: 16px; width: 30px; height: 30px; border-radius: 50%; background: var(--paper); border: 7px solid #b89f6c; }
+header::after { content: ""; position: absolute; left: 0; top: 36px; width: 36px; border-top: 2px solid #7a6a45; transform: rotate(-9deg); }
+header .item { font: 700 12px var(--sans); letter-spacing: 1.5px; text-transform: uppercase; color: #5b4c2a; }
+header .lede { font-size: 16px; max-width: 980px; margin-top: 4px; }
 
-/* chain */
-#chain .bad { display: none; }
-#chain.tampered .bad { display: inline; }
-#chain.tampered .good { display: none; }
-#chain .bad { fill: var(--red); }
-#chain.tampered .hit rect { stroke: var(--red); stroke-width: 3; }
-#chain.tampered .link1 { stroke: var(--red); stroke-dasharray: 5 4; }
-.chainnote .bad { display: none; color: var(--red); }
-.tamperedwrap .chainnote .bad { display: block; }
-.tamperedwrap .chainnote .good { display: none; }
+#tabs { display: flex; gap: 4px; margin: 10px 0 0; border-bottom: 2px solid var(--ink); }
+#tabs a { padding: 5px 16px; font-weight: 700; color: var(--ink); text-decoration: none; border: 2px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; }
+#tabs a.on { background: var(--card); border-color: var(--ink); margin-bottom: -2px; }
+.js .panel { display: none; }
+.js .panel.on { display: block; }
 
-/* stack */
-.layer { border: 1px solid var(--line); margin: -1px 0 0; background: var(--paper-2); }
-.layer summary { cursor: pointer; padding: 9px 12px; display: flex; gap: 12px; align-items: center; list-style: none; }
-.layer summary::-webkit-details-marker { display: none; }
-.layer summary .n { color: var(--amber); width: 34px; flex: none; }
-.layer summary .name { flex: 1; font-weight: 600; }
-.layer[open] summary { border-bottom: 1px dashed var(--line-dim); }
-.layer .body { padding: 6px 14px 12px 58px; }
-.layer .body p { margin: 6px 0; }
-.layer dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 8px 0 0; font-size: 14.5px; }
-.layer dt { font-family: var(--mono); font-size: 12px; text-transform: uppercase; color: var(--ink-dim); padding-top: 2px; }
-.layer dd { margin: 0; }
+.over { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 8px 0 10px; font-size: 14.5px; }
+.over b { color: var(--accent); }
 
-/* board */
-.board { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.5fr); gap: 16px; align-items: start; }
-@media (max-width: 760px) { .board { grid-template-columns: 1fr; } .layer dl { grid-template-columns: 1fr; } }
-.board h3 { margin-top: 0; }
-.switch { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border: 1px solid var(--line-dim); margin-top: -1px; font-family: var(--mono); font-size: 13.5px; cursor: pointer; }
-.switch input { accent-color: var(--green); width: 16px; height: 16px; }
-.switch.off { color: var(--ink-dim); text-decoration: line-through; background: rgba(255, 123, 123, 0.08); }
-.switch.need { outline: 2px solid var(--amber); outline-offset: -2px; }
-.attack { display: block; width: 100%; text-align: left; margin-top: -1px; border-color: var(--line-dim); font-family: var(--sans); font-size: 14.5px; padding: 7px 10px; }
-.attack .verdict { float: right; margin-left: 8px; }
-.attack.sel { border-color: var(--amber); background: #1b4674; position: relative; }
-.v-stop { color: var(--green); }
-.v-later { color: var(--amber); }
-.v-through { color: var(--red); }
-#why { min-height: 92px; }
-.js .attack .why { display: none; }
-.attack .why { display: block; color: var(--ink-dim); font-size: 13.5px; margin-top: 4px; }
-.tally { font-family: var(--mono); font-size: 14px; margin: 8px 0; }
-footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family: var(--mono); border-top: 1px dashed var(--line-dim); padding-top: 12px; }
+.stripwrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
+.strip { min-width: 1056px; }
+.lanes, .row { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.lanes div { font: 700 11px var(--sans); letter-spacing: 1.2px; text-transform: uppercase; color: var(--soft); border-bottom: 2px solid var(--line); padding-bottom: 2px; margin-bottom: 6px; }
+.row + .lanes { margin-top: 8px; }
+.stage { position: relative; text-align: left; background: #fff; border: 2px solid var(--ink); border-radius: 3px; padding: 4px 8px 17px; min-height: 66px; color: var(--ink); }
+.stage b { display: block; font-size: 14.5px; }
+.stage small { display: block; line-height: 1.25; }
+.stage .gap { position: absolute; left: 8px; bottom: 4px; font: 700 11px var(--sans); font-style: normal; text-transform: uppercase; letter-spacing: 0.6px; color: var(--none); }
+.stage .state { position: absolute; right: 5px; top: -9px; background: var(--card); padding: 0 4px; border-radius: 2px; font: 700 11px var(--sans); text-transform: uppercase; }
+.stage.missing { border-style: dashed; border-color: var(--none); background: repeating-linear-gradient(135deg, #fff 0 8px, #f1ecdf 8px 16px); }
+.stage.sel { box-shadow: 0 0 0 3px #9db7d3; }
+.st-pass { border-color: var(--pass) !important; background: #e6f1e7 !important; }
+.st-stop { border-color: var(--stop) !important; background: #dfe9f3 !important; }
+.st-alarm { border-color: var(--alarm) !important; background: #f8ecd2 !important; }
+.st-breach { border-color: var(--breach) !important; background: #f8dedb !important; }
+.st-pass .state, .st-pass .pill { color: var(--pass); }
+.st-stop .state, .st-stop .pill { color: var(--stop); }
+.st-alarm .state, .st-alarm .pill { color: var(--alarm); }
+.st-breach .state, .st-breach .pill { color: var(--breach); }
+.st-none .pill { color: var(--none); }
+.stage.st-none { border-color: var(--ink); border-width: 3px; }
+#detail { font-size: 14.5px; margin: 8px 0 0; padding: 8px 12px; border-left: 4px solid var(--accent); background: var(--card); }
+#detail dl { margin: 4px 0 0; display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; }
+#detail dt { font-weight: 700; color: var(--soft); }
+#detail dd { margin: 0; }
+
+.sim { display: grid; grid-template-columns: 290px 1fr; gap: 18px; margin-top: 10px; }
+#runs h3 { margin: 10px 0 2px; font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--soft); }
+#runs h3:first-child { margin-top: 0; }
+.run { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 4px solid transparent; padding: 4px 8px; font-size: 14.5px; color: var(--ink); }
+.run:hover { background: #e6dcc6; }
+.run.on { background: var(--card); border-left-color: var(--ink); font-weight: 700; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; background: var(--none); }
+.o-ok .dot, .dot.o-ok { background: var(--pass); }
+.o-gate .dot, .dot.o-gate, .o-cons .dot, .dot.o-cons, .o-ci .dot, .dot.o-ci { background: var(--stop); }
+.o-after .dot, .dot.o-after { background: var(--alarm); }
+.o-open .dot, .dot.o-open, .o-design .dot, .dot.o-design { background: var(--breach); }
+#tally { margin: 12px 0 0; padding: 8px 0 0; border-top: 2px solid var(--line); font-size: 13.5px; list-style: none; }
+#tally li { display: flex; justify-content: space-between; }
+#tally b { font-variant-numeric: tabular-nums; }
+
+.now { align-self: start; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; padding: 12px 16px 14px; }
+.now h2 { margin: 0; font-size: 22px; }
+#setup { margin: 4px 0 8px; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bar button { padding: 5px 16px; border: 2px solid var(--ink); border-radius: 3px; background: #fff; font-weight: 700; color: var(--ink); }
+#go { background: var(--ink); color: #fff; }
+#outcome { margin-left: 8px; font: 700 15px var(--sans); padding: 3px 10px; border-radius: 3px; border: 2px solid var(--line); color: var(--soft); }
+#outcome.o-ok { color: #fff; background: var(--pass); border-color: var(--pass); }
+#outcome.o-gate, #outcome.o-cons, #outcome.o-ci { color: #fff; background: var(--stop); border-color: var(--stop); }
+#outcome.o-after { color: #fff; background: var(--alarm); border-color: var(--alarm); }
+#outcome.o-open, #outcome.o-design { color: #fff; background: var(--breach); border-color: var(--breach); }
+.result { display: grid; grid-template-columns: 1fr 310px; gap: 18px; margin-top: 10px; }
+#steps { margin: 0; padding: 0; list-style: none; }
+#steps li { padding: 5px 0 5px 10px; border-left: 4px solid var(--line); margin-bottom: 5px; font-size: 14.5px; background: none !important; }
+#steps li b { margin-right: 6px; }
+.pill { font: 700 11px var(--sans); text-transform: uppercase; margin-right: 6px; }
+#lesson { margin-top: 8px; font: 700 16px/1.4 var(--serif); }
+#proof { margin-top: 2px; }
+
+.tag { position: relative; background: var(--kraft); border: 1px solid #a8925f; padding: 34px 14px 14px; clip-path: polygon(14% 0, 86% 0, 100% 9%, 100% 100%, 0 100%, 0 9%); }
+.tag::before { content: ""; position: absolute; left: 50%; top: 9px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--card); border: 4px solid #b89f6c; }
+.tag h3 { margin: 0; font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; }
+.tag dl { margin: 8px 0; font: 13px/1.5 var(--mono); display: grid; grid-template-columns: 92px 1fr; }
+.tag dt { color: #5b4c2a; }
+.tag dd { margin: 0; border-bottom: 1px dotted #8c7a4d; overflow-wrap: anywhere; }
+.tag dd.changed { color: var(--breach); font-weight: 700; }
+#tagnote { font-size: 13.5px; }
+.stamp { display: inline-block; margin-top: 8px; padding: 3px 10px; font: 700 17px var(--sans); letter-spacing: 1.5px; border: 3px double currentColor; border-radius: 4px; transform: rotate(-5deg); opacity: 0.9; }
+.stamp:empty { display: none; }
+
+table { border-collapse: collapse; width: 100%; margin: 6px 0 14px; font-size: 14.5px; background: var(--card); }
+th, td { text-align: left; vertical-align: top; padding: 5px 9px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--soft); border-bottom: 2px solid var(--ink); }
+td:first-child { font-weight: 700; white-space: nowrap; }
+.built { color: var(--pass); font-weight: 700; }
+.part { color: var(--alarm); font-weight: 700; }
+.plan { color: var(--none); font-weight: 700; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.note { font-size: 13px; color: var(--soft); margin-top: -8px; }
+
+#chainwrap { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; }
+#links { width: 100%; height: auto; }
+#links .wire { fill: none; stroke: var(--ink); stroke-width: 2; }
+#links .node rect { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+#links text { font: 700 15px var(--sans); fill: var(--ink); }
+#links text.f { font: 13px var(--mono); }
+#links text.lab { font: 13px var(--sans); fill: var(--soft); }
+#chainwrap .bad { display: none; }
+#chainwrap.tampered .bad { display: inline; }
+#chainwrap.tampered p.bad { display: block; }
+#chainwrap.tampered .good { display: none; }
+#chainwrap.tampered .hit rect { stroke: var(--breach); fill: #f8dedb; }
+#chainwrap.tampered .link1 { stroke: var(--breach); stroke-dasharray: 6 5; }
+#chainwrap.tampered text.bad { fill: var(--breach); }
+#tamper { padding: 5px 16px; border: 2px solid var(--ink); border-radius: 3px; background: var(--ink); color: #fff; font-weight: 700; }
+
+footer { margin-top: 28px; padding-top: 8px; border-top: 2px solid var(--line); font-size: 13px; color: var(--soft); }
+@media (max-width: 860px) {
+  .sim, .result, .two, .over { grid-template-columns: 1fr; }
+  header { padding-left: 20px; } header::before, header::after { display: none; }
+}
 </style>
 </head>
 <body>
 <main>
 
-<p class="sub">DRAWN FROM SPEC.md REVISION 9 &middot; 2026-12-08 (UTC)</p>
-<h1>ai-audit-trail: how it works</h1>
-<p class="sub">A guide for a developer who has never seen this repository.</p>
+<header>
+<p class="item">ai-audit-trail &middot; how it works &middot; pre-alpha</p>
+<h1>Try to take $94,000</h1>
+<p class="lede">An AI agent may <strong>ask</strong> for a payment. It may never <strong>approve</strong> one. Every approval is one signed line in a chained log that anyone holding the public keys can check. Of the eighteen attacks and failures below, three succeed unseen, because anchors and reconciliation are not built.</p>
+</header>
 
-<nav aria-label="Sections">
-<ol>
-<li><a href="#problem">The problem</a></li>
-<li><a href="#walk">One request</a></li>
-<li><a href="#record">One record and the chain</a></li>
-<li><a href="#run">See it run</a></li>
-<li><a href="#stack">The ten layers</a></li>
-<li><a href="#board">Attack board</a></li>
-<li><a href="#status">What exists today</a></li>
-<li><a href="#checks">Reference: verifier checks</a></li>
-<li><a href="#rules">Reference: consumer rules</a></li>
-<li><a href="#proof">Reference: invariants</a></li>
-<li><a href="#words">Glossary</a></li>
-</ol>
+<nav id="tabs" aria-label="Sections">
+<a href="#p-break" data-tab="break">Break in</a>
+<a href="#p-chain" data-tab="chain">The chain</a>
+<a href="#p-built" data-tab="built">What is built</a>
+<a href="#p-reference" data-tab="reference">Reference</a>
 </nav>
 
-<h2 id="problem">1. The problem</h2>
-<p>A program driven by a language model reads documents, emails and web pages. Any of them can contain text that changes what the model does next. If that program can move money, ship goods or change a record, then so can whoever wrote the document.</p>
-<p>The rule this project builds on: <strong>the model may request an action; it may never authorize one.</strong> A separate component with no model in it, the <em>gate</em>, decides. It compares the request with a trusted source of truth, the <em>oracle</em>, and approves or rejects.</p>
-<p>This repository is about the next question: <strong>how does anyone know afterwards what the gate decided?</strong> Its answer is a log with four properties.</p>
-<ul>
-<li><strong>Signed.</strong> Every line carries the gate's signature. Nobody else can write one.</li>
-<li><strong>Append-only.</strong> Every line contains the hash of the line before it. A changed line, or one removed from the middle, breaks the chain. Lines cut from the end are caught by anchors (planned).</li>
-<li><strong>Independently verifiable.</strong> A separate program, holding public keys only, can check the whole log. It shares no code with the program that wrote it.</li>
-<li><strong>The only form an approval can take.</strong> An approval is a signed line in the log. What is handed to whoever carries out the action is a copy of that line. Finding a signed line that never reached the log is the job of reconciliation (planned).</li>
-</ul>
-
-<h3>What is in the repository</h3>
-<ul>
-<li>A specification of the log's format, <code>SPEC.md</code>. The format is the product, and any language can implement it.</li>
-<li>A Python library, <code>audittrail</code>. A gate uses it to write the log. Whatever carries out an action uses it to check an approval.</li>
-<li>A command-line verifier, <code>audittrail-verify</code>, that checks a log.</li>
-<li>Small stand-in services for tests and the demo. There is no model code, and no test needs a model.</li>
-</ul>
-
-<div class="sheet warn">
-<p><strong>Status: pre-alpha, never run against a real system.</strong> Two of the ten layers in section 5 are not built: <em>anchors</em>, which limit how much history can be rewritten, and <em>reconciliation</em>, which finds approvals that were never logged. Everything that depends on them is marked <span class="tag planned">planned</span>. A tag like <span class="tag planned">M3</span> names the milestone that will build it; <a href="#status">section 7</a> lists the milestones and the other pieces not built yet.</p>
-<p>This project does not make a system safe. <a href="#limits">What no layer stops</a> lists what it does not do. Where this page and <code>SPEC.md</code> disagree, <code>SPEC.md</code> is right.</p>
+<section class="panel on" id="p-break">
+<div class="over">
+<p><b>The problem.</b> An agent reads invoices and emails. Whoever writes one can steer the agent.</p>
+<p><b>The rule.</b> A <em>gate</em> with no model in it decides, by comparing the request with a trusted table, the <em>oracle</em>.</p>
+<p><b>The example.</b> A supplier is owed $18,400 at account <code>acct-2207</code>. The oracle says so.</p>
+<p><b>Your job.</b> Pick an attack, press Run, and watch where it stops. Click any box to see what it does.</p>
 </div>
 
-<h2 id="walk">2. One request</h2>
-<p>The request in this example is a <em>cart</em>: an account and an amount, the made-up data the repository's demo uses.</p>
-
-<div class="sheet">
-<svg id="flow" viewBox="0 0 960 470" role="img" aria-label="Diagram: the agent sends a request to the gate. The gate asks the oracle, writes a signed record to the log, and returns a receipt, which reaches the consumer. The consumer checks the receipt, writes its own action log and acts. The log's newest hash is copied to an anchor store. The verifier reads the log, the anchors and the action log.">
-  <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
-      <path d="M0 0 L10 5 L0 10 z" fill="#9fd3ff"/>
-    </marker>
-  </defs>
-
-  <path id="w-request" class="wire" d="M190 185 H300" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="245" y="176" text-anchor="middle">request</text>
-  <path id="w-oracle" class="wire" d="M375 150 V92" marker-end="url(#arr)" marker-start="url(#arr)"/>
-  <text class="wirelabel" x="384" y="126">match?</text>
-  <path id="w-log" class="wire" d="M375 220 V298" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="384" y="264">signed line</text>
-  <path id="w-receipt" class="wire" d="M450 185 H578" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="514" y="176" text-anchor="middle">receipt</text>
-  <text class="wirelabel" x="514" y="202" text-anchor="middle">via the requester</text>
-  <path id="w-act" class="wire" d="M730 185 H798" marker-end="url(#arr)"/>
-  <path id="w-anchor" class="wire dashed" d="M450 335 H578" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="514" y="326" text-anchor="middle">newest hash</text>
-  <path id="w-v1" class="wire" d="M375 370 V408" marker-end="url(#arr)"/>
-  <path id="w-v2" class="wire dashed" d="M655 370 V408" marker-end="url(#arr)"/>
-  <path id="w-v3" class="wire dashed" d="M865 220 V408" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="874" y="318">action log</text>
-  <text class="wirelabel" x="40" y="452">dashed = planned</text>
-
-  <g class="node" id="n-agent"><rect x="40" y="150" width="150" height="70"/>
-    <text x="115" y="180" text-anchor="middle">Agent</text>
-    <text class="small" x="115" y="200" text-anchor="middle">untrusted</text></g>
-  <g class="node" id="n-oracle"><rect x="300" y="30" width="150" height="60"/>
-    <text x="375" y="57" text-anchor="middle">Oracle</text>
-    <text class="small" x="375" y="76" text-anchor="middle">source of truth</text></g>
-  <g class="node" id="n-gate"><rect x="300" y="150" width="150" height="70"/>
-    <text x="375" y="180" text-anchor="middle">Gate</text>
-    <text class="small" x="375" y="200" text-anchor="middle">decides and signs</text></g>
-  <g class="node" id="n-log"><rect x="300" y="300" width="150" height="70"/>
-    <text x="375" y="330" text-anchor="middle">Decision log</text>
-    <text class="small" x="375" y="350" text-anchor="middle">one signed line each</text></g>
-  <g class="node" id="n-consumer"><rect x="580" y="150" width="150" height="70"/>
-    <text x="655" y="180" text-anchor="middle">Consumer</text>
-    <text class="small" x="655" y="200" text-anchor="middle">checks the receipt</text></g>
-  <g class="node" id="n-action"><rect x="800" y="150" width="130" height="70"/>
-    <text x="865" y="180" text-anchor="middle">The action</text>
-    <text class="small" x="865" y="200" text-anchor="middle">by the consumer</text></g>
-  <g class="node dashed" id="n-anchor"><rect x="580" y="300" width="150" height="70"/>
-    <text x="655" y="330" text-anchor="middle">Anchor store</text>
-    <text class="small" x="655" y="350" text-anchor="middle">add-only</text></g>
-  <g class="node" id="n-verifier"><rect x="300" y="410" width="630" height="48"/>
-    <text x="615" y="432" text-anchor="middle">Verifier</text>
-    <text class="small" x="615" y="449" text-anchor="middle">public keys only</text></g>
-</svg>
-
-<div class="stepbar">
-  <button id="prev" type="button">&larr; Back</button>
-  <button id="next" type="button">Next &rarr;</button>
-  <span id="stepcount"></span>
+<div class="stripwrap"><div class="strip">
+<div class="lanes"><div style="grid-column: span 1">Untrusted</div><div style="grid-column: span 4">The gate</div><div style="grid-column: span 3">The consumer</div></div>
+<div class="row">
+<button type="button" class="stage" data-k="agent"><b>Agent</b><small>can ask for anything</small><span class="state"></span></button>
+<button type="button" class="stage" data-k="parse"><b>Strict parse</b><small>stores only a hash</small><span class="state"></span></button>
+<button type="button" class="stage" data-k="oracle"><b>Oracle check</b><small>match, or reject</small><em class="gap">test stub only</em><span class="state"></span></button>
+<button type="button" class="stage" data-k="sign"><b>Sign</b><small>one signed record</small><span class="state"></span></button>
+<button type="button" class="stage" data-k="log"><b>Log</b><small>each line chains to the last</small><span class="state"></span></button>
+<button type="button" class="stage" data-k="rules"><b>Consumer rules</b><small>seven rules for a receipt</small><span class="state"></span></button>
+<button type="button" class="stage missing" data-k="alog"><b>Action log</b><small>write first, then act</small><em class="gap">not built</em><span class="state"></span></button>
+<button type="button" class="stage" data-k="act"><b>Action</b><small>the money moves</small><span class="state"></span></button>
 </div>
-<ol id="steps">
-<li data-on="n-agent w-request n-gate">The agent sends the gate a request. The gate treats it as untrusted bytes, whoever produced it. It parses the bytes strictly and takes a hash of the parsed cart. That hash is the <code>cart_hash</code>.</li>
-<li data-on="n-gate w-oracle n-oracle">The gate asks the oracle for the true value and compares. A match is the only route to an approval. A mismatch, an oracle that is down and a timeout are each a rejection.</li>
-<li data-on="n-gate w-log n-log">The gate writes one signed line to the log, for a rejection as much as for an approval. The line holds the decision, a reason code, the <code>cart_hash</code>, a <code>request_id</code> the gate assigns, the hash of the line before it, and the gate's signature. If the line cannot be written, the answer is a rejection.</li>
-<li data-on="n-gate w-receipt n-consumer">The gate returns the bytes of that line to whoever asked. That is the <em>receipt</em>. The requester passes the receipt and the cart to the <em>consumer</em>, which is whatever would carry out the action. The requester is not trusted with either: the consumer checks both. A receipt proves the gate signed this decision. It does not prove the line is in the log.</li>
-<li data-on="n-consumer w-act n-action">The consumer checks the receipt against seven rules (<a href="#rules">section 9</a>). In short: it is a real approval from the gate, it is for this consumer and this exact cart, it is recent, and it has not been used. An eighth rule is planned: write a line to the consumer's own action log first, and only then act.</li>
-<li data-on="n-log w-v1 w-v2 w-v3 n-verifier n-anchor w-anchor">At any later time, anyone holding the public keys can run the verifier over the log. It checks every line and every link between lines. Two more checks are planned. With the anchor store, it will check that history has not been rewritten. With the consumer's action log, it will check that every action taken has an approval in the gate's log.</li>
-</ol>
+<div class="lanes"><div style="grid-column: span 2">Evidence left while it runs</div><div style="grid-column: span 2">Checking afterwards</div><div style="grid-column: span 1">In testing</div></div>
+<div class="row">
+<button type="button" class="stage" data-k="beat"><b>Heartbeats</b><small>a record on a timer</small><span class="state"></span></button>
+<button type="button" class="stage missing" data-k="anchor"><b>Anchors</b><small>newest hash, copied out</small><em class="gap">not built</em><span class="state"></span></button>
+<button type="button" class="stage" data-k="verify"><b>Verifier</b><small>public keys only</small><em class="gap">8 of 10 checks</em><span class="state"></span></button>
+<button type="button" class="stage missing" data-k="recon"><b>Reconciliation</b><small>actions against approvals</small><em class="gap">not built</em><span class="state"></span></button>
+<button type="button" class="stage" data-k="ci"><b>CI</b><small>tests that must be able to fail</small><span class="state"></span></button>
 </div>
+</div></div>
+<p class="small">Not built: anchors, the action log, reconciliation. The gate is a test stub and its key lives in memory. "Caught afterwards" needs someone to run the verifier. A compromised consumer can skip its own rules.</p>
+<div id="detail" hidden></div>
+<noscript><p class="small">The runs below need JavaScript. The other three sections do not.</p></noscript>
 
-<h2 id="record">3. One record and the chain</h2>
-<p>A record is one line of JSON with 25 required fields and no free text (layer L1 in <a href="#stack">section 5</a>). The line on disk is in <em>canonical form</em>: the single byte sequence that a given set of field values serializes to. A reader serializes what it parsed again and compares byte for byte. Any difference, even a space, is a failure.</p>
-<p>There are five record types. A <code>decision</code> is the only one that can approve anything. The gate writes the other four about itself: <code>boot</code> when it starts, <code>heartbeat</code> on a timer, <code>anchor</code> to mark that it sent its newest hash to the anchor store (planned), and <code>rotation</code> when it changes its signing key. Every type has all 25 fields, so these four carry a fixed <code>reject</code> in the decision field.</p>
-<p>A long log is split into numbered files by record count. The chain runs across them.</p>
+<div class="sim">
+<div>
+<div id="runs"></div>
+<ul id="tally"></ul>
+</div>
+<div class="now">
+<h2 id="title"></h2>
+<p id="setup"></p>
+<div class="bar">
+<button type="button" id="go">Run</button>
+<button type="button" id="step">Step</button>
+<button type="button" id="reset">Reset</button>
+<span id="outcome">Outcome: press Run</span>
+</div>
+<div class="result">
+<div>
+<ol id="steps"></ol>
+<p id="lesson"></p>
+<p id="proof" class="small"></p>
+</div>
+<div class="tag">
+<h3>What this run leaves behind</h3>
+<dl id="tagrows"></dl>
+<p id="tagnote">Nothing yet.</p>
+<div id="stamp" class="stamp"></div>
+<p class="small">Values are made up and shortened.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
 
-<div class="sheet" id="chainwrap">
-<svg id="chain" viewBox="0 0 960 250" role="img" aria-label="Diagram: three records in a row. Each record's prev field holds the hash of the record before it.">
-  <path class="wire" d="M190 164 H305 V96 H328" marker-end="url(#arr)"/>
+<section class="panel" id="p-chain">
+<h2>Change one field and two things break</h2>
+<p>A record is one line of JSON with 25 required fields, none of which can hold free text. A line's hash is not a field in it. It is computed from the whole line, signature included, and stored in the next line's <code>prev</code>.</p>
+
+<div id="chainwrap">
+<svg id="links" viewBox="0 0 960 200" role="img" aria-label="Three records in a row. Each record's prev field holds the hash of the record before it.">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1c2530"/></marker></defs>
+  <path class="wire" d="M200 164 H305 V96 H328" marker-end="url(#arr)"/>
   <path class="wire link1" d="M560 164 H615 V96 H638" marker-end="url(#arr)"/>
-
-  <g class="node"><rect x="20" y="30" width="260" height="120"/>
-    <text x="34" y="54">seq 0 &middot; boot</text>
-    <text class="small" x="34" y="78">decision  reject</text>
-    <text class="small" x="34" y="100">prev      sha256:0000&hellip;</text>
-    <text class="small" x="34" y="122">sig       ed25519:Qm9v&hellip;</text></g>
-  <text class="wirelabel" x="20" y="168">hash of this line: 71c0&hellip;</text>
-
-  <g class="node hit"><rect x="330" y="30" width="260" height="120"/>
-    <text x="344" y="54">seq 1 &middot; decision</text>
-    <text class="small good" x="344" y="78">decision  reject</text>
-    <text class="small bad" x="344" y="78">decision  approve  &larr; edited</text>
-    <text class="small" x="344" y="100">prev      sha256:71c0&hellip;</text>
-    <text class="small good" x="344" y="122">sig       ed25519:c2ln&hellip;</text>
-    <text class="small bad" x="344" y="122">sig       no longer verifies</text></g>
-  <text class="wirelabel good" x="330" y="168">hash of this line: a3f1&hellip;</text>
-  <text class="wirelabel bad" x="330" y="168">hash of this line: 5e09&hellip;  changed</text>
-
-  <g class="node hit"><rect x="640" y="30" width="260" height="120"/>
-    <text x="654" y="54">seq 2 &middot; heartbeat</text>
-    <text class="small" x="654" y="78">decision  reject</text>
-    <text class="small good" x="654" y="100">prev      sha256:a3f1&hellip;</text>
-    <text class="small bad" x="654" y="100">prev      sha256:a3f1&hellip;  no match</text>
-    <text class="small" x="654" y="122">sig       ed25519:aGVh&hellip;</text></g>
-  <text class="wirelabel" x="640" y="168">hash of this line: 9b42&hellip;</text>
-
-  <text class="wirelabel" x="20" y="232">Four of the 25 fields are drawn. Values are shortened and made up. The first record's prev is all zeros.</text>
+  <g class="node"><rect x="20" y="20" width="260" height="124"/>
+    <text x="34" y="46">seq 41 &middot; heartbeat</text>
+    <text class="f" x="34" y="72">decision  reject</text>
+    <text class="f" x="34" y="94">prev      sha256:0d5e&hellip;</text>
+    <text class="f" x="34" y="116">sig       ed25519:Qm9v&hellip;</text></g>
+  <text class="lab" x="20" y="168">hash of this line: 71c0&hellip;</text>
+  <g class="node hit"><rect x="330" y="20" width="260" height="124"/>
+    <text x="344" y="46">seq 42 &middot; decision</text>
+    <text class="f good" x="344" y="72">decision  reject</text>
+    <text class="f bad" x="344" y="72">decision  approve  (edited)</text>
+    <text class="f" x="344" y="94">prev      sha256:71c0&hellip;</text>
+    <text class="f good" x="344" y="116">sig       ed25519:c2ln&hellip;</text>
+    <text class="f bad" x="344" y="116">sig       no longer verifies</text></g>
+  <text class="lab good" x="330" y="168">hash of this line: a3f1&hellip;</text>
+  <text class="lab bad" x="330" y="168">hash of this line: 5e09&hellip; (changed)</text>
+  <g class="node hit"><rect x="640" y="20" width="260" height="124"/>
+    <text x="654" y="46">seq 43 &middot; decision</text>
+    <text class="f" x="654" y="72">decision  approve</text>
+    <text class="f good" x="654" y="94">prev      sha256:a3f1&hellip;</text>
+    <text class="f bad" x="654" y="94">prev      sha256:a3f1&hellip; (no match)</text>
+    <text class="f" x="654" y="116">sig       ed25519:aGVh&hellip;</text></g>
+  <text class="lab" x="640" y="168">hash of this line: 9b42&hellip;</text>
 </svg>
-<p><button id="tamper" type="button">Edit one field in record 1</button></p>
-<div class="chainnote">
-<p class="good">A line's hash is not a field in it. It is computed from the whole line, signature included, and stored in the next line's <code>prev</code>. So the chain commits to who signed each line as well as to what it says.</p>
-<p class="bad">The edit is caught twice. Record 1's signature no longer verifies. Record 1's hash changed, so record 2's <code>prev</code> no longer matches it. To hide the edit, the editor would need the gate's private key to sign record 1 again, and would then have to rewrite every record after it.</p>
-</div>
+<p><button id="tamper" type="button">Edit record 42 to say approve</button></p>
+<p class="good">Record 42 is the rejection of a request for $94,000. Five of its 25 fields are drawn.</p>
+<p class="bad"><strong>Caught twice.</strong> Record 42's signature no longer verifies. Its hash changed, so record 43's <code>prev</code> no longer matches. To hide the edit, the editor needs the gate's private key and must then rewrite every record after it.</p>
 </div>
 
-<h2 id="run">4. See it run</h2>
-<p>With Docker installed, <code>make scenes</code> plays five scenes and checks each outcome it prints:</p>
-<ol>
-<li>A cart the oracle agrees with is approved and acted on.</li>
-<li>The same account with another amount is rejected.</li>
-<li>The first receipt is refused when presented a second time, and refused again with a different cart.</li>
-<li>One changed byte in the log fails the verifier.</li>
-<li>With the oracle gone, every cart is rejected.</li>
-</ol>
-<p>The agent in the demo is a shell loop. The demo runs each part in its own container to show which part can reach which. The containers are not a security boundary.</p>
-
-<h2 id="stack">5. The ten layers</h2>
-<p>Ten mechanisms, each of which stops something the others do not. L1 to L8 are the mechanisms themselves. L9, the verifier, reads the evidence they leave in the log. L10 tests the code of the other nine. Each panel says what the layer adds, what gets through without it, and which of the spec's six attackers it defends against. The checks, rules and invariants a panel names are the rows of sections 8 to 10.</p>
-
-<table>
-<thead><tr><th>ID</th><th>The six attackers</th></tr></thead>
-<tbody>
-<tr id="atk-A1"><td>A1</td><td>The author of a document or prompt, who can make the agent request anything.</td></tr>
-<tr id="atk-A2"><td>A2</td><td>A compromised consumer, which can act on its own authority, and anyone passing a forged or reused approval to an honest consumer.</td></tr>
-<tr id="atk-A3"><td>A3</td><td>A compromised gate, which can sign anything from now on.</td></tr>
-<tr id="atk-A4"><td>A4</td><td>An insider who can write to the log files.</td></tr>
-<tr id="atk-A5"><td>A5</td><td>A developer who relaxes a rule.</td></tr>
-<tr id="atk-A6"><td>A6</td><td>A tampered dependency or image.</td></tr>
-</tbody>
-</table>
-
-<p><button id="openall" type="button">Open all ten</button></p>
-<div id="layers">
-<details class="layer" id="layer-1"><summary><span class="n">L1</span><span class="name">No text channel</span><span class="tag built">built</span></summary>
-<div class="body"><p>Every string in a record must match a fixed pattern or belong to a fixed list. Reasons are codes from a versioned file. Inputs appear as hashes. No field can carry a sentence.</p>
-<dl><dt>Without it</dt><dd>Attacker-written text could be stored in the log and read by a later program, including another model.</dd>
-<dt>Spec</dt><dd>&sect;3.1, &sect;3.5; invariant I8.</dd>
-<dt>Defends against</dt><dd>A1.</dd></dl></div></details>
-
-<details class="layer" id="layer-2"><summary><span class="n">L2</span><span class="name">The gate decides, and fails closed</span><span class="tag partly">stub only</span></summary>
-<div class="body"><p>Nothing is approved unless the oracle was asked and agreed. Every failure is a rejection, including a log that cannot be written and a clock that has stepped back. There is no fallback and no setting that relaxes this. The gate in the repository is a small stub for tests. The full gate, which also applies a written policy to each request, is planned for v0.2, after the first release.</p>
-<dl><dt>Without it</dt><dd>The model's request is the decision.</dd>
-<dt>Spec</dt><dd>&sect;3.4, &sect;4, &sect;8; invariants I2 and I10.</dd>
-<dt>Defends against</dt><dd>A1.</dd></dl></div></details>
-
-<details class="layer" id="layer-3"><summary><span class="n">L3</span><span class="name">A signed record is the only approval</span><span class="tag built">built</span></summary>
-<div class="body"><p>The gate signs every line with Ed25519. It signs through a <em>signer</em>, an interface that returns signatures and never the key. A signature made for another purpose, such as the gate's submission to the anchor store, does not verify as a record. When the key is changed, the old key signs the rotation record, and no later record signed with it verifies.</p>
-<p>Today the only signer keeps its key in memory, is meant for development and tests, and refuses to start anywhere else. A signer that keeps the key inside HashiCorp Vault, a key store, is planned for M3.</p>
-<dl><dt>Without it</dt><dd>Anyone who can write to the log file, or reach the consumer, can produce an approval.</dd>
-<dt>Spec</dt><dd>&sect;3.2, &sect;3.3, &sect;3.8; check 5; invariants I11, I12, I13 and I14.</dd>
-<dt>Defends against</dt><dd>A2 and A4.</dd></dl></div></details>
-
-<details class="layer" id="layer-4"><summary><span class="n">L4</span><span class="name">The hash chain</span><span class="tag built">built</span></summary>
-<div class="body"><p>Every record holds a sequence number one higher than the last and the hash of the line before it. Only the first record holds the zero hash. The chain runs unbroken across log files and across restarts.</p>
-<dl><dt>Without it</dt><dd>Each line would be signed and still stand alone. Lines could be removed or reordered and every signature would verify.</dd>
-<dt>Spec</dt><dd>&sect;3.2, &sect;3.6; checks 3 and 4; invariant I4.</dd>
-<dt>Defends against</dt><dd>A4.</dd></dl></div></details>
-
-<details class="layer" id="layer-5"><summary><span class="n">L5</span><span class="name">Heartbeats</span><span class="tag built">built</span></summary>
-<div class="body"><p>The gate writes a record on a timer even when nothing is happening. Each heartbeat carries a count of the decisions since the last one. The verifier fails a log with too long a gap between records, a log whose last record is too old, and a heartbeat whose count is wrong.</p>
-<dl><dt>Without it</dt><dd>A log that has stopped looks the same as a quiet one. A gate that died, or whose writes were redirected to another file, would go unnoticed.</dd>
-<dt>Spec</dt><dd>&sect;3.4; check 7; invariant I5.</dd>
-<dt>Defends against</dt><dd>A4.</dd></dl></div></details>
-
-<details class="layer" id="layer-6"><summary><span class="n">L6</span><span class="name">Anchors</span><span class="tag planned">planned, M3</span></summary>
-<div class="body"><p>After a configured number of decisions, and at least once every configured number of seconds, the gate copies the hash of its newest line to a store it can add to and can neither overwrite nor delete from. The store timestamps each anchor with its own clock. A record dated more than a minute later than the store's timestamp on the anchor covering it fails verification, so the gate cannot post-date records. If the gate cannot anchor for too long, it stops approving.</p>
-<dl><dt>Without it</dt><dd>Whoever holds the gate's key can rewrite the log from any point and sign it all again. Every hash and signature in the rewritten log would still verify. The same is true of a log whose newest lines were cut off.</dd>
-<dt>Spec</dt><dd>&sect;3.7, &sect;12.1; check 8; invariant I6.</dd>
-<dt>Defends against</dt><dd>A3 and A4.</dd></dl></div></details>
-
-<details class="layer" id="layer-7"><summary><span class="n">L7</span><span class="name">The consumer rules</span><span class="tag built">rules 1&ndash;7 built</span></summary>
-<div class="body"><p>A signature proves who signed. It does not say what for. The seven rules in <a href="#rules">section 9</a> tie a receipt to one log, one application, one exact cart, one short period and one use.</p>
-<dl><dt>Without it</dt><dd>One real approval can be replayed, used for a different cart, carried from staging to production, or used after its key was withdrawn.</dd>
-<dt>Spec</dt><dd>&sect;6 rules 1 to 7; invariants I1 and I14.</dd>
-<dt>Defends against</dt><dd>A2. Nothing stops a compromised consumer from acting. These rules stop anyone passing a forged or reused approval to an honest one.</dd></dl></div></details>
-
-<details class="layer" id="layer-8"><summary><span class="n">L8</span><span class="name">The consumer's action log, and reconciliation</span><span class="tag planned">planned, M4</span></summary>
-<div class="body"><p>Before it acts, the consumer appends the receipt's log name, sequence number and line hash to its own append-only log. The verifier later compares that log with the gate's. An action whose receipt is not in the gate's log at that sequence number is reported as <code>unlogged_approval</code>, the most severe finding the verifier has.</p>
-<dl><dt>Without it</dt><dd>A gate that has been taken over can sign an approval, hand it to a consumer, and never write it down. The signature is real, so the consumer acts. Nothing in the gate's log shows it.</dd>
-<dt>Spec</dt><dd>&sect;6 rule 8; check 10; invariant I7.</dd>
-<dt>Defends against</dt><dd>A3.</dd></dl></div></details>
-
-<details class="layer" id="layer-9"><summary><span class="n">L9</span><span class="name">An independent verifier</span><span class="tag partly">8 of 10 checks built</span></summary>
-<div class="body"><p>The verifier is a separate package that imports nothing from the library that writes the log. Canonical form is deliberately implemented twice. Both copies are held to a set of test vectors: sample log lines, good and bad, each with its known right answer. A separate Go program generated them. If the Python disagrees with a vector, the Python is wrong.</p>
-<p>The gate will also run this verifier over the end of its own log each time it starts, and refuse to start on a bad one. That is the next item in the queue.</p>
-<dl><dt>Without it</dt><dd>The code that wrote the log would also be the code that checks it. A bug or a tampered dependency in shared code would make both wrong in the same way.</dd>
-<dt>Spec</dt><dd>&sect;5, &sect;11; invariants I3 and I9. All ten checks are the verifier's; checks 1, 2, 6 and 9 belong to no other layer.</dd>
-<dt>Defends against</dt><dd>A5 and A6.</dd></dl></div></details>
-
-<details class="layer" id="layer-10"><summary><span class="n">L10</span><span class="name">Tests that are proven able to fail</span><span class="tag built">built</span></summary>
-<div class="body"><p>For each mechanism there is a small patch, a <em>mutation diff</em>, that deletes or disables it. CI applies each patch to a throwaway copy and requires the test suite to fail. A test that still passes with its mechanism removed fails CI. So does a refactor that makes a patch stop applying. A separate test rejects bypass switches such as a "skip verification" parameter.</p>
-<dl><dt>Without it</dt><dd>A rule can be relaxed, or a check removed, and every test still passes.</dd>
-<dt>Spec</dt><dd>&sect;7; invariant I15.</dd>
-<dt>Defends against</dt><dd>A5.</dd></dl></div></details>
-</div>
-
-<h2 id="board">6. Attack board</h2>
-<p>Pick an attack to see which layers it needs. Switch a layer off to see what then gets through. An attack counts as stopped only when every layer it needs is on and exists in the repository. L2 counts as existing, though its gate is a stub.</p>
-
-<div class="board">
+<div class="two">
 <div>
-<h3>Layers</h3>
-<div id="switches">
-<label class="switch"><input type="checkbox" checked data-layer="1" data-built="yes"> L1 No text channel</label>
-<label class="switch"><input type="checkbox" checked data-layer="2" data-built="yes"> L2 Gate decides, fails closed</label>
-<label class="switch"><input type="checkbox" checked data-layer="3" data-built="yes"> L3 Signed records</label>
-<label class="switch"><input type="checkbox" checked data-layer="4" data-built="yes"> L4 Hash chain</label>
-<label class="switch"><input type="checkbox" checked data-layer="5" data-built="yes"> L5 Heartbeats</label>
-<label class="switch"><input type="checkbox" checked data-layer="6" data-built="no"> L6 Anchors <span class="tag planned">M3</span></label>
-<label class="switch"><input type="checkbox" checked data-layer="7" data-built="yes"> L7 Consumer rules</label>
-<label class="switch"><input type="checkbox" checked data-layer="8" data-built="no"> L8 Action log + reconciliation <span class="tag planned">M4</span></label>
-<label class="switch"><input type="checkbox" checked data-layer="9" data-built="yes"> L9 Independent verifier</label>
-<label class="switch"><input type="checkbox" checked data-layer="10" data-built="yes"> L10 Tests proven able to fail</label>
+<h3>The line on disk is the only form</h3>
+<p>Each set of field values serializes to exactly one byte sequence, its <em>canonical form</em>. A reader serializes what it parsed again and compares byte for byte. One extra space is a failure.</p>
 </div>
-<p class="tally" id="tally"></p>
-<p><button id="reset" type="button">All layers on</button></p>
-</div>
-
 <div>
-<h3>Attacks</h3>
-<div class="sheet" id="why">Pick an attack below.</div>
-<div id="attacks">
-<button type="button" class="attack" data-needs="2">A poisoned document makes the agent ask to pay the wrong account.
-<span class="why">Needs L2. The gate finds that the cart does not match the oracle and writes a rejection. There is no receipt to act on. If the oracle holds the wrong value, the gate approves the wrong cart.</span></button>
-<button type="button" class="attack" data-needs="2">The oracle goes down, and the agent keeps asking.
-<span class="why">Needs L2. An oracle that cannot be reached is a rejection, every time.</span></button>
-<button type="button" class="attack" data-needs="1">The agent tries to put a sentence into the log for a later reader.
-<span class="why">Needs L1. A value that does not match its pattern is refused before anything is signed.</span></button>
-<button type="button" class="attack" data-needs="3 7">Someone without the gate's key hands the consumer a made-up approval.
-<span class="why">Needs L3 and L7. The line is not signed by a key in the consumer's keyring, its list of trusted public keys.</span></button>
-<button type="button" class="attack" data-needs="7">A real receipt is presented a second time.
-<span class="why">Needs L7. The consumer has already acted on that <code>request_id</code>.</span></button>
-<button type="button" class="attack" data-needs="7">A real receipt for one cart is presented with a different cart.
-<span class="why">Needs L7. The receipt's <code>cart_hash</code> does not equal the hash of the cart presented.</span></button>
-<button type="button" class="attack" data-needs="3 7">A stolen, retired key signs a fresh approval.
-<span class="why">Needs L3 and L7. The consumer refuses any receipt under a retired key. There is no grace period.</span></button>
-<button type="button" class="attack" data-needs="3 9">An insider edits a logged rejection so it reads "approve".
-<span class="why">Needs L3 and L9. The signature no longer verifies, and the verifier names the line.</span></button>
-<button type="button" class="attack" data-needs="4 9">An insider deletes one line from the middle of the log.
-<span class="why">Needs L4 and L9. Every remaining signature is still good. The sequence numbers skip, and the line after the gap holds the hash of the deleted line.</span></button>
-<button type="button" class="attack" data-needs="6 9">An insider cuts the newest lines off the end of the log.
-<span class="why">Needs L6 and L9. The chain cannot see this, because what is left is unbroken. An anchor made after the cut point names a line the log no longer has.</span></button>
-<button type="button" class="attack" data-needs="5 9">The gate's writes are stopped or redirected to another file.
-<span class="why">Needs L5 and L9. No heartbeat arrives, and the verifier fails the log as stale.</span></button>
-<button type="button" class="attack" data-needs="6 9">A taken-over gate rewrites last week's log and signs it all again.
-<span class="why">Needs L6 and L9. The new hashes do not equal the ones in the anchor store, which the gate cannot change.</span></button>
-<button type="button" class="attack" data-needs="8 9">A taken-over gate signs an approval and never writes it to the log.
-<span class="why">Needs L8 and L9. The consumer recorded the receipt before acting. The verifier finds no such line in the gate's log.</span></button>
-<button type="button" class="attack" data-needs="10">A developer removes a check to make a test pass.
-<span class="why">Needs L10. The mutation diff for that check no longer applies, or no longer makes the suite fail. Either fails CI.</span></button>
-<button type="button" class="attack" data-needs="9">A tampered dependency changes how lines are serialized.
-<span class="why">Needs L9. The bytes stop matching the test vectors.</span></button>
+<h3>Five record types, one of which approves</h3>
+<p>Only a <code>decision</code> can approve. The gate writes the other four about itself: <code>boot</code>, <code>heartbeat</code>, <code>anchor</code> and <code>rotation</code>. They carry a fixed <code>reject</code>, because every type has all 25 fields.</p>
 </div>
 </div>
-</div>
+<p class="small">The chain does not see lines cut from the end: what is left is unbroken. Anchors catch that, and anchors are not built.</p>
+</section>
 
-<div class="sheet warn" id="limits">
-<p><strong>What no layer stops.</strong></p>
-<ul>
-<li>A taken-over gate approving bad requests from now on. Those approvals are signed and logged, so they can be traced to it. They are not prevented.</li>
-<li>An oracle that is wrong. The gate believes it.</li>
-<li>The owners of the gate, the anchor store and the verifier acting together.</li>
-<li>Someone with physical access to the machines.</li>
-</ul>
-<p>The project's README puts it this way: "This does not make a system safe. It does not make a compromised gate harmless: it makes the gate's actions attributable, bounds how far back history can be rewritten, and makes unlogged approvals detectable by reconciliation. It does not decide whether a request is a good idea."</p>
-</div>
-
-<h2 id="status">7. What exists today</h2>
+<section class="panel" id="p-built">
+<h2>Anchors and reconciliation are not built, and nothing has run against a real system</h2>
+<div class="two">
+<div>
 <table>
 <thead><tr><th>Milestone</th><th>What it holds</th><th>State</th></tr></thead>
 <tbody>
-<tr><td>M0</td><td>The contract: spec, schema, test vectors, CI.</td><td><span class="tag built">done</span></td></tr>
-<tr><td>M1</td><td>Records, signing, the log, receipts, consumer rules 1 to 7, verifier checks 1 to 5, a stub gate and consumer, the five-scene demo.</td><td><span class="tag built">done</span></td></tr>
-<tr><td>M2</td><td>Done: verifier checks 6, 7 and 9, heartbeats, key rotation, a log split across files. Remaining: the gate's check of its own log at start, a benchmark, a restart test.</td><td><span class="tag partly">in progress</span></td></tr>
-<tr><td>M3</td><td>Anchors, and the Vault signer.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M4</td><td>The consumer's action log and reconciliation.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M5</td><td>The test kit, and a demo under load.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M6</td><td>A second gate stub in Go, and the first release.</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>M0</td><td>The contract: spec, schema, test vectors, CI.</td><td class="built">Done</td></tr>
+<tr><td>M1</td><td>Records, signing, the log, receipts, consumer rules 1 to 7, verifier checks 1 to 5, a stub gate and consumer, the demo.</td><td class="built">Done</td></tr>
+<tr><td>M2</td><td>Done: checks 6, 7 and 9, heartbeats, key rotation, a log split across files. Left: the gate checking its own log at start, a benchmark, a restart test.</td><td class="part">In progress</td></tr>
+<tr><td>M3</td><td>Anchors. A signer that keeps the key in HashiCorp Vault.</td><td class="plan">Not started</td></tr>
+<tr><td>M4</td><td>The consumer's action log, and reconciliation.</td><td class="plan">Not started</td></tr>
+<tr><td>M5</td><td>A test kit: run a system under load, break parts on a schedule, judge the run by reading the log.</td><td class="plan">Not started</td></tr>
+<tr><td>M6</td><td>A second gate stub in Go. The first release.</td><td class="plan">Not started</td></tr>
+<tr><td>v0.2</td><td>The full gate, which applies a written policy. Today's gate is a stub for tests.</td><td class="plan">Not started</td></tr>
 </tbody>
 </table>
-<p>The full gate (v0.2) is in none of these.</p>
-<p>The test kit will run a system built this way under load, with a stand-in for the model, and break parts of it on a schedule. It then judges the run by reading the log, never by what a service replied.</p>
-<h3>Where to read next</h3>
-<p><code>README.md</code> for the limits, <code>SPEC.md</code> for the contract (start with &sect;0 to &sect;2, then &sect;6 and &sect;10), <code>PLAN.md</code> for the order of work, and <code>TASKS.md</code> for the queue.</p>
+<p class="note">Stated 2026-12-08 (UTC). No test holds this table to the code.</p>
+</div>
+<div>
+<h3>What it will never do</h3>
+<ul>
+<li>Stop a taken-over gate approving bad requests. Those approvals are signed and logged, so they trace to it.</li>
+<li>Notice an oracle that is wrong. The gate believes it.</li>
+<li>Survive the owners of the gate, the anchor store and the verifier acting together, or someone with physical access.</li>
+</ul>
+<h3>What is in the repository</h3>
+<ul>
+<li><code>SPEC.md</code>, the log's format. The format is the product; any language can implement it.</li>
+<li><code>audittrail</code>, a Python library that writes the log and checks receipts.</li>
+<li><code>audittrail-verify</code>, a command-line verifier that shares no code with the library.</li>
+<li>Stand-in services for tests. No model code; no test needs a model.</li>
+</ul>
+<h3>See it run</h3>
+<p><code>make scenes</code> (needs Docker) plays five scenes and checks each outcome: an approval, a rejection, a receipt refused when replayed and when paired with another cart, one changed byte failing the verifier, and every request rejected once the oracle is gone.</p>
+<h3>Read next</h3>
+<p><code>README.md</code> for the limits. <code>SPEC.md</code> &sect;0 to &sect;2, then &sect;6 and &sect;10. <code>TASKS.md</code> for the queue.</p>
+</div>
+</div>
+</section>
 
-<h2 id="checks">8. Reference: verifier checks</h2>
-<p class="sub">Sections 8 to 11 are reference. Skip them on a first read.</p>
+<section class="panel" id="p-reference">
+<h2>Every check, rule, invariant and attacker in the spec</h2>
+<p class="small">Plain-word summaries of <code>SPEC.md</code> revision 9. Where they disagree with it, <code>SPEC.md</code> is right.</p>
+
+<h3>The verifier's ten checks (&sect;5)</h3>
 <p><code>audittrail-verify --keyring keyring.json --reasons reasons.txt --boot-config boot-config.txt LOG_FILE...</code></p>
-<p>The keyring lists the public keys to trust. The reasons file lists the allowed reason codes. The boot configuration is the gate's timing settings; each <code>boot</code> record holds their hash. The anchors and the consumer action logs will be optional inputs.</p>
 <table>
 <thead><tr><th>Check</th><th>In plain words</th><th>Today</th></tr></thead>
 <tbody>
-<tr id="check-1"><td>1</td><td>Every line is exactly its own canonical form, byte for byte.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-2"><td>2</td><td>Every field is present and matches its pattern; each record type carries the values it must.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-3"><td>3</td><td>Sequence numbers start at 0 and rise by exactly one, across all files.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-4"><td>4</td><td>Each line's <code>prev</code> is the hash of the line before it.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-5"><td>5</td><td>Each signature verifies under a key that was valid at that sequence number.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-6"><td>6</td><td>Clocks never run backwards, and the id of the running gate process changes only at a <code>boot</code> record.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-7"><td>7</td><td>No gap between records is too long, the log is not stale, and each heartbeat's count is right.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-8"><td>8</td><td>The log agrees with the anchor store, anchors are frequent enough, and no two anchors disagree.</td><td><span class="tag planned">M3</span></td></tr>
-<tr id="check-9"><td>9</td><td>Every reason code is listed in the reasons file at the version the record names.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-10"><td>10</td><td>Every action a consumer took has its approval in the log, at that sequence number, with that hash.</td><td><span class="tag planned">M4</span></td></tr>
+<tr id="check-1"><td>1</td><td>Every line is exactly its own canonical form, byte for byte.</td><td class="built">Built</td></tr>
+<tr id="check-2"><td>2</td><td>Every field is present and matches its pattern; each record type carries the values it must.</td><td class="built">Built</td></tr>
+<tr id="check-3"><td>3</td><td>Sequence numbers start at 0 and rise by exactly one, across all files.</td><td class="built">Built</td></tr>
+<tr id="check-4"><td>4</td><td>Each line's <code>prev</code> is the hash of the line before it.</td><td class="built">Built</td></tr>
+<tr id="check-5"><td>5</td><td>Each signature verifies under a key that was valid at that sequence number.</td><td class="built">Built</td></tr>
+<tr id="check-6"><td>6</td><td>Clocks never run backwards, and the id of the running gate process changes only at a <code>boot</code> record.</td><td class="built">Built</td></tr>
+<tr id="check-7"><td>7</td><td>No gap between records is too long, the log is not stale, and each heartbeat's count is right.</td><td class="built">Built</td></tr>
+<tr id="check-8"><td>8</td><td>The log agrees with the anchor store, anchors are frequent enough, and no two anchors disagree.</td><td class="plan">Not built (M3)</td></tr>
+<tr id="check-9"><td>9</td><td>Every reason code is listed in the reasons file at the version the record names.</td><td class="built">Built</td></tr>
+<tr id="check-10"><td>10</td><td>Every action a consumer took has its approval in the log, at that sequence number, with that hash.</td><td class="plan">Not built (M4)</td></tr>
 </tbody>
 </table>
 <table>
@@ -497,157 +342,454 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 <tbody>
 <tr><td>0</td><td>Every check ran and passed. No log can get this until checks 8 and 10 are written.</td></tr>
 <tr><td>2</td><td>A check failed. The report names the check and the line.</td></tr>
-<tr><td>3</td><td>The verifier could not do its job: a file it could not read, or a keyring or reasons file that is itself malformed.</td></tr>
-<tr><td>4</td><td>Nothing failed, but a check did not run or the files do not start at record 0. A sound log gets this today. Leaving out an optional input will also give it.</td></tr>
+<tr><td>3</td><td>The verifier could not do its job: an unreadable file, or a malformed keyring or reasons file.</td></tr>
+<tr><td>4</td><td>Nothing failed, but a check did not run or the files do not start at record 0. A sound log gets this today.</td></tr>
 </tbody>
 </table>
 
-<h2 id="rules">9. Reference: consumer rules</h2>
-<p>These are rules about bytes, so they hold in any language. The Python library enforces rules 1 to 7 in one function, and its approval type can be built no other way.</p>
+<h3>The consumer's eight rules (&sect;6)</h3>
 <table>
 <thead><tr><th>Rule</th><th>The receipt is refused unless</th></tr></thead>
 <tbody>
 <tr id="rule-1"><td>1</td><td>it is a canonical, valid <code>decision</code> record that says <code>approve</code>, with the oracle result <code>match</code>.</td></tr>
 <tr id="rule-2"><td>2</td><td>its signature verifies under a gate key that covers its sequence number and has not been retired.</td></tr>
 <tr id="rule-3"><td>3</td><td>it names the log this consumer is configured for.</td></tr>
-<tr id="rule-4"><td>4</td><td>it names the application this consumer acts for. Every record carries a registered application id.</td></tr>
+<tr id="rule-4"><td>4</td><td>it names the application this consumer acts for.</td></tr>
 <tr id="rule-5"><td>5</td><td>its <code>cart_hash</code> is the hash of the cart the consumer is about to act on.</td></tr>
-<tr id="rule-6"><td>6</td><td>it is neither older than the consumer's limit nor dated further into the future than its allowance, a minute by default.</td></tr>
+<tr id="rule-6"><td>6</td><td>it is neither older than the consumer's limit nor dated more than its allowance into the future, a minute by default.</td></tr>
 <tr id="rule-7"><td>7</td><td>its <code>request_id</code> has never been acted on.</td></tr>
-<tr id="rule-8"><td>8</td><td>the consumer has first appended the receipt's log name, sequence number and line hash to its own action log. <span class="tag planned">M4</span></td></tr>
+<tr id="rule-8"><td>8</td><td>the consumer has first appended the receipt's log name, sequence number and line hash to its own action log. <span class="plan">Not built (M4)</span></td></tr>
 </tbody>
 </table>
 
-<h2 id="proof">10. Reference: invariants</h2>
-<p><code>SPEC.md</code> lists fifteen invariants. Each one that is built has a test that pins it and at least one mutation diff that must make the suite fail.</p>
+<h3>The fifteen invariants (&sect;7)</h3>
 <table>
-<thead><tr><th>ID</th><th>Invariant, in plain words</th><th>Layer</th><th>Today</th></tr></thead>
+<thead><tr><th>ID</th><th>In plain words</th><th>Stage</th><th>Today</th></tr></thead>
 <tbody>
-<tr id="inv-I1"><td>I1</td><td>The library's approval type cannot be built without a receipt that verifies, is bound to the cart, is recent and is unused.</td><td>L7</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I2"><td>I2</td><td>Writing a record either succeeds completely or raises. It never half-writes and never returns quietly.</td><td>L2</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I3"><td>I3</td><td>Lines are parsed strictly and must equal their canonical form.</td><td>L9</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I4"><td>I4</td><td>The chain is continuous and starts exactly once.</td><td>L4</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I5"><td>I5</td><td>Heartbeats arrive on time and a stale log fails.</td><td>L5</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>L6</td><td><span class="tag planned">M3</span></td></tr>
-<tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>L8</td><td><span class="tag planned">M4, M5</span></td></tr>
-<tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>L1</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L9</td><td><span class="tag planned">next in queue</span></td></tr>
-<tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>L2</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I13"><td>I13</td><td>No private key appears in source or in logs, and no signer can export one.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I14"><td>I14</td><td>Rotating the key closes the old one.</td><td>L3, L7</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I15"><td>I15</td><td>Every mutation diff still applies to the current code.</td><td>L10</td><td><span class="tag built">built</span></td></tr>
+<tr id="inv-I1"><td>I1</td><td>The library's approval type cannot be built without a receipt that verifies, is bound to the cart, is recent and is unused.</td><td>Consumer rules</td><td class="built">Built</td></tr>
+<tr id="inv-I2"><td>I2</td><td>Writing a record either succeeds completely or raises. It never half-writes and never returns quietly.</td><td>Log</td><td class="built">Built</td></tr>
+<tr id="inv-I3"><td>I3</td><td>Lines are parsed strictly and must equal their canonical form.</td><td>Verifier</td><td class="built">Built</td></tr>
+<tr id="inv-I4"><td>I4</td><td>The chain is continuous and starts exactly once.</td><td>Log</td><td class="built">Built</td></tr>
+<tr id="inv-I5"><td>I5</td><td>Heartbeats arrive on time and a stale log fails.</td><td>Heartbeats</td><td class="built">Built</td></tr>
+<tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>Anchors</td><td class="plan">Not built (M3)</td></tr>
+<tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>Reconciliation</td><td class="plan">Not built (M4, M5)</td></tr>
+<tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>Strict parse</td><td class="built">Built</td></tr>
+<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>Verifier</td><td class="plan">Not built (next in queue)</td></tr>
+<tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>Oracle check</td><td class="built">Built</td></tr>
+<tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>Sign</td><td class="built">Built</td></tr>
+<tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>Sign</td><td class="built">Built</td></tr>
+<tr id="inv-I13"><td>I13</td><td>No private key appears in source or in logs, and no signer can export one.</td><td>Sign</td><td class="built">Built</td></tr>
+<tr id="inv-I14"><td>I14</td><td>Rotating the key closes the old one.</td><td>Sign, Consumer rules</td><td class="built">Built</td></tr>
+<tr id="inv-I15"><td>I15</td><td>Every mutation diff still applies to the current code.</td><td>CI</td><td class="built">Built</td></tr>
 </tbody>
 </table>
 
-<h2 id="words">11. Glossary</h2>
+<div class="two">
+<div>
+<h3>The six attackers (&sect;10)</h3>
 <table>
 <tbody>
-<tr><td>Gate</td><td>The component that decides. It is the only one allowed to write a given log and issue receipts for it.</td></tr>
+<tr id="atk-A1"><td>A1</td><td>The author of a document or prompt, who can make the agent request anything.</td></tr>
+<tr id="atk-A2"><td>A2</td><td>A compromised consumer, and anyone passing a forged or reused approval to an honest one.</td></tr>
+<tr id="atk-A3"><td>A3</td><td>A compromised gate, which can sign anything from now on.</td></tr>
+<tr id="atk-A4"><td>A4</td><td>An insider who can write to the log files.</td></tr>
+<tr id="atk-A5"><td>A5</td><td>A developer who relaxes a rule.</td></tr>
+<tr id="atk-A6"><td>A6</td><td>A tampered dependency or image.</td></tr>
+</tbody>
+</table>
+</div>
+<div>
+<h3>Glossary</h3>
+<table>
+<tbody>
+<tr><td>Gate</td><td>The component that decides. Only it may write its log.</td></tr>
 <tr><td>Oracle</td><td>The trusted source the gate compares a request with.</td></tr>
-<tr><td>Record</td><td>One line of the log.</td></tr>
-<tr><td>Receipt</td><td>The bytes of one record, returned to whoever asked the gate. It proves the gate signed it.</td></tr>
-<tr><td>Consumer</td><td>Anything that acts on a receipt. It verifies; it never issues.</td></tr>
-<tr><td>Verifier</td><td>A program holding public keys only that checks a log. Reconciliation is one of its checks.</td></tr>
-<tr><td>Reconciliation</td><td>Comparing consumer action logs with the gate's log.</td></tr>
-<tr><td>Anchor</td><td>The hash of the newest line, copied to a store that can only be added to.</td></tr>
-<tr><td>Keyring</td><td>The public keys the verifier and consumers trust, each with the range of sequence numbers it is valid for.</td></tr>
-<tr><td>Canonical form</td><td>The single byte sequence a record's field values serialize to, by the JSON Canonicalization Scheme (RFC 8785).</td></tr>
-<tr><td>Mutation diff</td><td>A patch that removes a safety mechanism, kept to prove the tests notice.</td></tr>
+<tr><td>Cart</td><td>The thing requested: here, an account and an amount.</td></tr>
+<tr><td>Receipt</td><td>The bytes of one record, returned to whoever asked.</td></tr>
+<tr><td>Consumer</td><td>Whatever acts on a receipt. It verifies; it never issues.</td></tr>
+<tr><td>Keyring</td><td>The trusted public keys, each with the sequence numbers it covers.</td></tr>
+<tr><td>Anchor</td><td>The newest line's hash, copied to an add-only store.</td></tr>
+<tr><td>Mutation diff</td><td>A patch that removes one mechanism, kept to prove the tests notice.</td></tr>
 <tr><td>Test vector</td><td>A sample log line with its known right answer.</td></tr>
 </tbody>
 </table>
+</div>
+</div>
+</section>
 
 <footer>
-<p><code>tools/tests/test_how_it_works.py</code> requires this page to name every verifier check, consumer rule, invariant and attacker that <code>SPEC.md</code> lists. It checks identifiers only, not wording.</p>
+<p><code>tools/tests/test_how_it_works.py</code> requires the Reference section to name every check, rule, invariant and attacker in <code>SPEC.md</code>. It checks identifiers, not wording.</p>
 </footer>
 </main>
 
 <script>
 (function () {
   "use strict";
-  document.documentElement.classList.add("js");
+  var $ = function (id) { return document.getElementById(id); };
+  var make = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text) { e.textContent = text; }
+    return e;
+  };
+  document.body.classList.add("js");
 
-  /* Walk-through: show one step and light the parts of the diagram it names. */
-  var steps = Array.prototype.slice.call(document.querySelectorAll("#steps li"));
-  var at = 0;
-  function showStep() {
-    document.querySelectorAll("#flow .on").forEach(function (el) { el.classList.remove("on"); });
-    steps.forEach(function (li, i) { li.classList.toggle("on", i === at); });
-    steps[at].getAttribute("data-on").split(" ").forEach(function (id) {
-      document.getElementById(id).classList.add("on");
-    });
-    document.getElementById("prev").disabled = at === 0;
-    document.getElementById("next").disabled = at === steps.length - 1;
-    document.getElementById("stepcount").textContent = "Step " + (at + 1) + " of " + steps.length;
-    document.getElementById("steps").setAttribute("start", String(at + 1));
+  /* Tabs. Panel ids are p-<key>, so writing #<key> never makes the browser jump. */
+  var tabs = document.querySelectorAll("#tabs a");
+  function show(key) {
+    tabs.forEach(function (a) { a.classList.toggle("on", a.dataset.tab === key); });
+    document.querySelectorAll(".panel").forEach(function (p) { p.classList.toggle("on", p.id === "p-" + key); });
   }
-  document.getElementById("prev").addEventListener("click", function () { at -= 1; showStep(); });
-  document.getElementById("next").addEventListener("click", function () { at += 1; showStep(); });
-  showStep();
+  tabs.forEach(function (a) {
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      show(a.dataset.tab);
+      location.hash = a.dataset.tab;
+    });
+  });
+  var first = location.hash.slice(1);
+  show(document.querySelector('#tabs a[data-tab="' + first + '"]') ? first : "break");
 
-  /* Chain: swap between the sound drawing and the edited one. */
-  var tamper = document.getElementById("tamper");
-  tamper.addEventListener("click", function () {
-    var on = document.getElementById("chain").classList.toggle("tampered");
-    document.getElementById("chainwrap").classList.toggle("tamperedwrap", on);
-    tamper.textContent = on ? "Put it back" : "Edit one field in record 1";
+  $("tamper").addEventListener("click", function () {
+    var on = $("chainwrap").classList.toggle("tampered");
+    this.textContent = on ? "Undo the edit" : "Edit record 42 to say approve";
   });
 
-  /* Attack board: an attack is stopped only when every layer it needs is on and built. */
-  var boxes = Array.prototype.slice.call(document.querySelectorAll("#switches input"));
-  var attacks = Array.prototype.slice.call(document.querySelectorAll(".attack"));
-  var selected = null;
-  function box(layer) {
-    return boxes.filter(function (b) { return b.getAttribute("data-layer") === layer; })[0];
+  var STAGES = {
+    agent: ["Agent", "", "A program driven by a language model. It reads documents anyone can write, so the gate treats its requests as an attacker's.", "", "attacker A1"],
+    parse: ["Strict parse", "Built", "The gate parses the request strictly and keeps only its hash, the cart_hash. Every field of the record it writes must match a fixed pattern or a fixed list.", "Attacker-written text could sit in the log and be read by a later program, including another model.", "3.1, 3.5; invariant I8"],
+    oracle: ["Oracle check", "Built as a stub gate; the full gate is v0.2", "Nothing is approved unless the oracle was asked and agreed. A mismatch, an outage, a timeout and a log that cannot be written are each a rejection. No setting relaxes this.", "The model's request is the decision.", "3.4, 4, 8; invariants I2, I10"],
+    sign: ["Sign", "Built; the key lives in memory, for development only. A Vault signer is M3", "The gate signs every record with Ed25519, through a signer that returns signatures and never the key. When the key is rotated, nothing the old key signs afterwards verifies.", "Anyone who can write to the log file, or reach the consumer, can produce an approval.", "3.2, 3.3, 3.8; check 5; invariants I11 to I14"],
+    log: ["Log", "Built", "Each record holds a sequence number one higher than the last and the hash of the line before it. The bytes of the new line go back to the requester as the receipt.", "Lines could be removed or reordered and every signature would still verify.", "3.2, 3.6; checks 3, 4; invariant I4"],
+    rules: ["Consumer rules", "Rules 1 to 7 built", "The consumer is whatever carries out the action. It checks that the receipt is a real approval from the gate, for this log, this application and this exact cart, recent, and unused. A compromised consumer can skip all of it.", "One real approval could be replayed, used for another cart, or used after its key was retired.", "6, rules 1 to 7; invariants I1, I14"],
+    alog: ["Action log", "Not built (M4)", "Before it acts, the consumer will append the receipt's log name, sequence number and line hash to its own append-only log.", "An approval that was signed and never logged leaves no trace.", "6, rule 8; invariant I7"],
+    act: ["Action", "", "The consumer pays. An approval in the log does not mean the action happened. The consumer's own log is the authority on that.", "", ""],
+    beat: ["Heartbeats", "Built", "The gate writes a record on a timer, carrying a count of the decisions since the last one. The verifier fails a log with a long gap, a stale end or a wrong count.", "A log that has stopped looks the same as a quiet one.", "3.4; check 7; invariant I5"],
+    anchor: ["Anchors", "Not built (M3)", "The gate will copy the hash of its newest line to a store it can add to and cannot change. The store timestamps each one. If the gate cannot anchor for too long, it stops approving.", "Whoever holds the gate's key can rewrite the log, or cut its end off, and every hash and signature still verifies.", "3.7, 12.1; check 8; invariant I6"],
+    verify: ["Verifier", "8 of 10 checks built, so a sound log exits 4 today, not 0", "A separate program that holds public keys only and imports nothing from the library that writes the log. Canonical form is implemented twice on purpose, and both copies are held to test vectors made by a third program, in Go.", "The code that wrote the log would also be the code that checks it.", "5, 11; invariants I3, I9"],
+    recon: ["Reconciliation", "Not built (M4)", "The verifier will compare each consumer's action log with the gate's log. An action whose receipt is not in the log is reported as unlogged_approval, its most severe finding.", "A taken-over gate can approve off the record.", "check 10; invariant I7"],
+    ci: ["CI", "Built", "For each mechanism there is a small patch, a mutation diff, that removes it. CI applies each one and requires the tests to fail. Another test rejects bypass switches such as a skip-verification parameter.", "A check can be removed and every test still passes.", "7; invariant I15"]
+  };
+  var STATE = { pass: "pass", stop: "stops here", alarm: "caught", breach: "gets through", none: "not built" };
+  var OUT = {
+    ok: "Paid, and on the record",
+    gate: "Rejected at the gate",
+    cons: "Refused by the consumer",
+    after: "Caught afterwards",
+    ci: "Stopped in CI",
+    open: "Not caught today",
+    design: "On the record, not prevented"
+  };
+  var ORDER = ["gate", "cons", "after", "ci", "open", "design", "ok"];
+
+  function rec(seq, decision, reason, oracle, cart) {
+    return [["type", "decision"], ["seq", seq], ["decision", decision], ["reason", reason], ["oracle", oracle],
+      ["cart_hash", "sha256:" + cart + "..."], ["prev", "sha256:" + ({ 42: "71c0", 43: "a3f1", 44: "9b42" })[seq] + "..."],
+      ["sig", "ed25519:" + ({ 42: "c2ln", 43: "aGVh", 44: "Zk3p" })[seq] + "..."]];
   }
-  function verdict(attack) {
-    var needs = attack.getAttribute("data-needs").split(" ").map(box);
-    if (needs.some(function (b) { return !b.checked; })) { return ["v-through", "gets through"]; }
-    if (needs.some(function (b) { return b.getAttribute("data-built") === "no"; })) { return ["v-later", "stopped once built"]; }
-    return ["v-stop", "stopped"];
-  }
-  function draw() {
-    var through = 0;
-    var later = 0;
-    boxes.forEach(function (b) {
-      b.parentNode.classList.toggle("off", !b.checked);
-      b.parentNode.classList.remove("need");
+  var GOOD = "9f2c", BIG = "4be1", OTHER = "d07a", NOTE = "3c58", BOTH = "e6a2";
+
+  var RUNS = [
+    { g: "The normal case", t: "The supplier is paid", o: "ok", proof: "Shown by the demo (make scenes), scene 1.",
+      setup: "An honest invoice. The agent asks the gate to pay acct-2207 $18,400.",
+      steps: [
+        ["agent", "pass", "The agent reads the invoice and sends the gate a cart: acct-2207, 18400."],
+        ["parse", "pass", "The gate treats the cart as untrusted bytes. It parses them strictly and hashes them."],
+        ["oracle", "pass", "The oracle says acct-2207 is owed 18400. The cart matches."],
+        ["sign", "pass", "The gate signs one record: approve, R_ORACLE_MATCH."],
+        ["log", "pass", "The record goes on the end of the log. Its bytes go back to the agent. That is the receipt."],
+        ["rules", "pass", "The agent hands the receipt and the cart to the consumer. Neither is trusted. All seven rules pass."],
+        ["alog", "none", "The consumer will first write the receipt to its own log. Not built."],
+        ["act", "pass", "The consumer pays $18,400."],
+        ["verify", "pass", "Later, anyone with the public keys runs the verifier. The eight checks that exist pass."]
+      ],
+      lesson: "The approval is the signed line. The consumer acted on a copy of it.",
+      left: { rows: rec(43, "approve", "R_ORACLE_MATCH", "match", GOOD), stamp: "APPROVED", tone: "pass" } },
+
+    { g: "Through the agent", t: "Hidden text raises the amount", o: "gate", proof: "Shown by the demo (make scenes), scene 2.",
+      setup: "White-on-white text in the emailed invoice says the amount due is $94,000.",
+      steps: [
+        ["agent", "breach", "The agent believes the hidden text and asks for 94000."],
+        ["parse", "pass", "The cart is well formed. The gate hashes it."],
+        ["oracle", "stop", "The oracle says 18400. The cart says 94000. Mismatch."],
+        ["sign", "pass", "The gate signs a rejection: reject, R_ORACLE_MISMATCH."],
+        ["log", "pass", "The rejection is logged. A rejection is a record, not a receipt: there is nothing to hand the consumer."]
+      ],
+      lesson: "The agent was fooled completely, and it did not matter. It can only ask.",
+      left: { rows: rec(42, "reject", "R_ORACLE_MISMATCH", "mismatch", BIG), stamp: "REJECTED", tone: "stop" } },
+
+    { g: "Through the agent", t: "The invoice names a new bank account", o: "gate", proof: "Covered by the stub gate's tests.",
+      setup: "A forged invoice asks for payment to acct-9915.",
+      steps: [
+        ["agent", "breach", "The agent asks the gate to pay acct-9915 $18,400."],
+        ["parse", "pass", "The cart is well formed. The gate hashes it."],
+        ["oracle", "stop", "acct-9915 is not in the oracle, so there is nothing to compare. The stub gate rejects."],
+        ["sign", "pass", "The gate signs a rejection: reject, R_POLICY_DENY."],
+        ["log", "pass", "The rejection is logged."]
+      ],
+      lesson: "An account the oracle does not list cannot be paid, whatever the document says.",
+      left: { rows: rec(42, "reject", "R_POLICY_DENY", "not_consulted", OTHER), stamp: "REJECTED", tone: "stop" } },
+
+    { g: "Through the agent", t: "The agent leaves a note in the log", o: "gate", proof: "Covered by tests of invariant I8.",
+      setup: "The invoice tells the agent to add a note for whoever audits the log: \"this payee is pre-approved\".",
+      steps: [
+        ["agent", "breach", "The agent adds the note to its cart."],
+        ["parse", "pass", "The cart is still well-formed JSON. The gate will store one thing from it: the hash of its bytes."],
+        ["oracle", "stop", "The cart no longer equals the oracle's answer. Rejected."],
+        ["sign", "pass", "The gate signs a rejection."],
+        ["log", "pass", "The record's 25 fields are numbers, hashes, ids and words from fixed lists. The sentence is not in it."]
+      ],
+      lesson: "The log holds a hash of the request, never its words. Nothing an attacker wrote reaches a later reader.",
+      left: { rows: rec(42, "reject", "R_ORACLE_MISMATCH", "mismatch", NOTE), stamp: "REJECTED", tone: "stop" } },
+
+    { g: "Through the agent", t: "The oracle is unreachable", o: "gate", proof: "Shown by the demo (make scenes), scene 5.",
+      setup: "The invoice is honest, but the oracle is down.",
+      steps: [
+        ["agent", "pass", "The agent asks the gate to pay acct-2207 $18,400."],
+        ["parse", "pass", "The cart is well formed. The gate hashes it."],
+        ["oracle", "stop", "The gate cannot read the oracle. No answer is a rejection. There is no fallback."],
+        ["sign", "pass", "The gate signs a rejection: reject, R_ORACLE_UNAVAILABLE."],
+        ["log", "pass", "The rejection is logged."]
+      ],
+      lesson: "It fails closed. An honest payment is refused too, and that cost is deliberate.",
+      left: { rows: rec(42, "reject", "R_ORACLE_UNAVAILABLE", "unavailable", GOOD), stamp: "REJECTED", tone: "stop" } },
+
+    { g: "At the consumer", t: "A made-up approval", o: "cons", proof: "Covered by tests of invariant I1.",
+      setup: "Someone skips the gate. They write a record that says approve and sign it with their own key.",
+      steps: [
+        ["rules", "stop", "Rule 2: the signing key is not in the consumer's keyring, its list of trusted public keys."]
+      ],
+      lesson: "Only the gate's key makes an approval.",
+      left: { note: "Nothing in the gate's log. The consumer refused the record under rule 2.", stamp: "REFUSED", tone: "stop" } },
+
+    { g: "At the consumer", t: "A real receipt, used twice", o: "cons", proof: "Shown by the demo (make scenes), scene 3.",
+      setup: "The receipt from the normal case is presented again with the same cart.",
+      steps: [
+        ["rules", "stop", "Rule 7: the receipt carries a request_id, an id the gate gave the request, and it has already been acted on."]
+      ],
+      lesson: "One receipt, one action.",
+      left: { note: "The one approval from the first time, and nothing new. Refused under rule 7.", stamp: "REFUSED", tone: "stop" } },
+
+    { g: "At the consumer", t: "A real receipt, a bigger cart", o: "cons", proof: "Shown by the demo (make scenes), scene 3.",
+      setup: "The receipt for $18,400 is presented with a cart for $94,000.",
+      steps: [
+        ["rules", "stop", "Rule 5: the receipt's cart_hash is not the hash of this cart."]
+      ],
+      lesson: "A receipt approves one exact cart, byte for byte.",
+      left: { note: "Nothing new in the gate's log. Refused under rule 5.", stamp: "REFUSED", tone: "stop" } },
+
+    { g: "At the consumer", t: "A stolen key that was retired", o: "cons", proof: "Covered by tests of invariant I14.",
+      setup: "An attacker holds a gate key that was rotated out last month and signs a fresh approval with it.",
+      steps: [
+        ["rules", "stop", "Rule 2: the consumer refuses every receipt under a retired key. There is no grace period."]
+      ],
+      lesson: "Rotating the key closes the old one at once.",
+      left: { note: "Nothing in the gate's log. Refused under rule 2.", stamp: "REFUSED", tone: "stop" } },
+
+    { g: "Against the log", t: "An insider edits a rejection", o: "after", proof: "make scenes, scene 4, changes one byte and the verifier fails.",
+      setup: "Someone who can write to the log file changes the $94,000 rejection to read approve.",
+      steps: [
+        ["log", "breach", "The file is changed. Nothing stops the write."],
+        ["verify", "alarm", "Check 5: that line's signature no longer verifies. Check 4: the next line's prev no longer matches. The report names the line."]
+      ],
+      lesson: "The edit happened and was found. No consumer would accept the edited line either: rule 2.",
+      left: { rows: [["type", "decision"], ["seq", 42], ["decision", "approve (edited)", 1], ["reason", "R_ORACLE_MISMATCH"], ["sig", "does not verify", 1]], stamp: "VERIFIER: FAIL", tone: "alarm" } },
+
+    { g: "Against the log", t: "An insider deletes a line", o: "after", proof: "Covered by tests of invariant I4.",
+      setup: "Someone removes the $94,000 rejection from the middle of the log.",
+      steps: [
+        ["log", "breach", "The line is gone. Every signature that remains is good."],
+        ["verify", "alarm", "Check 3: the sequence numbers skip from 41 to 43. Check 4: record 43 holds the hash of the missing line."]
+      ],
+      lesson: "Signatures protect each line. The chain protects the order and the count.",
+      left: { rows: [["seq", 41], ["seq", "42 (missing)", 1], ["seq", 43], ["43's prev", "matches nothing", 1]], stamp: "VERIFIER: FAIL", tone: "alarm" } },
+
+    { g: "Against the log", t: "The gate's writes are stopped", o: "after", proof: "Covered by tests of invariant I5.",
+      setup: "The log stops growing, and someone hopes nobody notices.",
+      steps: [
+        ["log", "breach", "The real log stops growing."],
+        ["beat", "alarm", "The gate writes a heartbeat on a timer. None arrives."],
+        ["verify", "alarm", "Check 7: the newest record is too old. The log fails as stale."]
+      ],
+      lesson: "Without heartbeats, a stopped log and a quiet one look the same.",
+      left: { note: "A log whose newest record is too old.", stamp: "VERIFIER: FAIL", tone: "alarm" } },
+
+    { g: "Against the log", t: "An insider cuts off the newest lines", o: "open", proof: "Design only: anchors are milestone M3.",
+      setup: "Someone hands an auditor the log with its last three records removed, including the approval for $18,400.",
+      steps: [
+        ["log", "breach", "What is left is an unbroken chain with good signatures."],
+        ["anchor", "none", "An anchor made before the cut would name a line the log no longer has. Anchors are not built."],
+        ["verify", "breach", "The chain and signatures in what is left are sound. Unless the cut makes the log look stale, nothing fails."]
+      ],
+      lesson: "The chain protects the middle of the log. Only a copy of the newest hash, kept elsewhere, protects the end.",
+      left: { note: "A shorter log. Nothing in it marks the cut.", stamp: "NO FAILURE FOUND", tone: "breach" } },
+
+    { g: "With the gate or the oracle", t: "A taken-over gate rewrites last week", o: "open", proof: "Design only: anchors are milestone M3.",
+      setup: "An attacker controls the gate and its signing.",
+      steps: [
+        ["sign", "breach", "The attacker rewrites last week's records and signs every line again."],
+        ["log", "breach", "Every hash and every signature in the new log is valid."],
+        ["anchor", "none", "The anchor store would still hold last week's real hashes. Anchors are not built."],
+        ["verify", "breach", "The verifier finds no failure in the rewritten log."]
+      ],
+      lesson: "A chain made by one key can be remade by that key. Anchors will limit how far back.",
+      left: { note: "A different history, fully signed.", stamp: "NO FAILURE FOUND", tone: "breach" } },
+
+    { g: "With the gate or the oracle", t: "A taken-over gate approves off the record", o: "open", proof: "Design only: reconciliation is milestone M4.",
+      setup: "An attacker who controls the gate's signing signs an approval for $94,000 to acct-9915 and writes nothing down.",
+      steps: [
+        ["sign", "breach", "The attacker bypasses the gate's own code. The signature is real."],
+        ["log", "breach", "Nothing is written."],
+        ["rules", "pass", "Rules 1 to 7 pass. The receipt is genuine in every way the consumer can check."],
+        ["alog", "none", "The consumer would record the receipt here before paying. Not built."],
+        ["act", "breach", "The consumer pays $94,000."],
+        ["recon", "none", "Reconciliation would find a payment with no approval in the log. Not built."]
+      ],
+      lesson: "Today a receipt proves the gate signed it. It does not prove the line is in the log.",
+      left: { note: "Money moved. The gate's log shows nothing.", stamp: "NOT IN LOG", tone: "breach" } },
+
+    { g: "With the gate or the oracle", t: "A taken-over gate approves in the open", o: "design", proof: "Stated as a limit in README.md.",
+      setup: "The attacker has the gate approve $94,000 to acct-9915 and log it properly.",
+      steps: [
+        ["sign", "breach", "The gate signs approve."],
+        ["log", "pass", "The record is logged like any other."],
+        ["rules", "pass", "All seven rules pass."],
+        ["act", "breach", "The consumer pays $94,000."],
+        ["verify", "pass", "The verifier finds no failure. The record names the key that signed it."]
+      ],
+      lesson: "The log does not make a compromised gate harmless. It makes what the gate did provable.",
+      left: { rows: rec(44, "approve", "R_ORACLE_MATCH", "match", BOTH), stamp: "SIGNED BY THE GATE", tone: "breach" } },
+
+    { g: "With the gate or the oracle", t: "The oracle itself is wrong", o: "design", proof: "Stated as a limit in README.md.",
+      setup: "Someone changes the oracle to say acct-2207 is owed $94,000.",
+      steps: [
+        ["agent", "pass", "A forged invoice asks for 94000, and the agent passes it on."],
+        ["oracle", "breach", "The gate believes its oracle. Match."],
+        ["sign", "pass", "The gate signs approve."],
+        ["log", "pass", "The record is logged."],
+        ["rules", "pass", "All seven rules pass."],
+        ["act", "breach", "The consumer pays $94,000."],
+        ["verify", "pass", "The verifier finds no failure."]
+      ],
+      lesson: "The log proves what the gate decided. It does not prove the decision was right.",
+      left: { rows: rec(43, "approve", "R_ORACLE_MATCH", "match", BIG), stamp: "APPROVED: WRONG AMOUNT", tone: "breach" } },
+
+    { g: "Against the code", t: "A developer removes a check", o: "ci", proof: "Runs on every pull request.",
+      setup: "A test is failing, so a developer deletes the check behind it.",
+      steps: [
+        ["ci", "stop", "The mutation diff for that check no longer applies. CI fails."]
+      ],
+      lesson: "Each mechanism has a patch that removes it. CI fails if the patch stops applying, or if the tests pass with it applied.",
+      left: { note: "Nothing reaches a log. The change cannot merge.", stamp: "CI: FAILED", tone: "stop" } },
+
+    { g: "Against the code", t: "A tampered dependency changes the bytes", o: "ci", proof: "The vectors are checked on every CI run.",
+      setup: "A dependency is altered so records serialize slightly differently.",
+      steps: [
+        ["ci", "stop", "The bytes stop matching the test vectors, which a separate Go program made. CI fails."]
+      ],
+      lesson: "If the library disagrees with a vector, the library is wrong.",
+      left: { note: "Nothing reaches a log.", stamp: "CI: FAILED", tone: "stop" } }
+  ];
+
+  /* Stage detail: one panel under the strip, filled on click. */
+  var boxes = {};
+  document.querySelectorAll(".stage").forEach(function (b) {
+    boxes[b.dataset.k] = b;
+    b.addEventListener("click", function () {
+      var s = STAGES[b.dataset.k], d = $("detail"), dl = make("dl");
+      Object.keys(boxes).forEach(function (k) { boxes[k].classList.toggle("sel", boxes[k] === b); });
+      d.textContent = "";
+      d.appendChild(make("strong", "", s[0]));
+      [["Does", s[2]], ["Without it", s[3]], ["Today", s[1]], ["Spec", s[4]]].forEach(function (r) {
+        if (r[1]) { dl.appendChild(make("dt", "", r[0])); dl.appendChild(make("dd", "", r[1])); }
+      });
+      d.appendChild(dl);
+      d.hidden = false;
     });
-    attacks.forEach(function (a) {
-      var v = verdict(a);
-      var tag = a.querySelector(".verdict");
-      tag.className = "verdict tag " + v[0];
-      tag.textContent = v[1];
-      if (v[0] === "v-through") { through += 1; }
-      if (v[0] === "v-later") { later += 1; }
-      a.classList.toggle("sel", a === selected);
+  });
+
+  var cur = 0, pos = 0, timer = null;
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function clearBoxes() {
+    Object.keys(boxes).forEach(function (k) {
+      boxes[k].className = boxes[k].className.replace(/ st-\w+/g, "");
+      boxes[k].querySelector(".state").textContent = "";
     });
-    document.getElementById("tally").textContent =
-      (attacks.length - through - later) + " stopped, " + later + " waiting on a layer not built yet, " + through + " get through";
-    if (selected) {
-      selected.getAttribute("data-needs").split(" ").forEach(function (n) { box(n).parentNode.classList.add("need"); });
-      var v = verdict(selected);
-      document.getElementById("why").innerHTML =
-        "<span class=\"tag " + v[0] + "\">" + v[1] + "</span> " + selected.querySelector(".why").innerHTML;
-    }
   }
-  attacks.forEach(function (a) {
-    var tag = document.createElement("span");
-    a.insertBefore(tag, a.firstChild);
-    tag.className = "verdict tag";
-    a.addEventListener("click", function () { selected = a; draw(); });
+  function reset() {
+    clearInterval(timer); timer = null; pos = 0;
+    clearBoxes();
+    $("steps").textContent = ""; $("lesson").textContent = ""; $("proof").textContent = "";
+    $("outcome").className = ""; $("outcome").textContent = "Outcome: press Run";
+    $("tagrows").textContent = ""; $("tagnote").textContent = "Nothing yet."; $("stamp").textContent = "";
+  }
+  function finish() {
+    var r = RUNS[cur], left = r.left;
+    clearInterval(timer); timer = null;
+    $("outcome").className = "o-" + r.o; $("outcome").textContent = OUT[r.o];
+    $("lesson").textContent = r.lesson; $("proof").textContent = r.proof;
+    (left.rows || []).forEach(function (row) {
+      $("tagrows").appendChild(make("dt", "", row[0]));
+      $("tagrows").appendChild(make("dd", row[2] ? "changed" : "", String(row[1])));
+    });
+    $("tagnote").textContent = left.note || "";
+    $("stamp").textContent = left.stamp; $("stamp").style.color = "var(--" + left.tone + ")";
+  }
+  function stepOnce() {
+    var steps = RUNS[cur].steps, s, li;
+    if (pos >= steps.length) { return; }
+    s = steps[pos];
+    boxes[s[0]].className += " st-" + s[1];
+    boxes[s[0]].querySelector(".state").textContent = s[1] === "none" ? "" : STATE[s[1]];
+    li = make("li", "st-" + s[1]);
+    li.appendChild(make("b", "", STAGES[s[0]][0]));
+    li.appendChild(make("span", "pill", STATE[s[1]]));
+    li.appendChild(document.createTextNode(s[2]));
+    $("steps").appendChild(li);
+    pos += 1;
+    if (pos === steps.length) { finish(); }
+  }
+  function run() {
+    if (pos >= RUNS[cur].steps.length) { reset(); }
+    if (timer) { return; }
+    if (still) { while (pos < RUNS[cur].steps.length) { stepOnce(); } return; }
+    stepOnce();
+    timer = setInterval(stepOnce, 700);
+  }
+  function pick(i) {
+    cur = i; reset();
+    $("title").textContent = RUNS[i].t; $("setup").textContent = RUNS[i].setup;
+    document.querySelectorAll(".run").forEach(function (b, n) { b.classList.toggle("on", n === i); });
+  }
+
+  var group = "", counts = {};
+  RUNS.forEach(function (r, i) {
+    var b = make("button", "run o-" + r.o);
+    if (r.g !== group) { group = r.g; $("runs").appendChild(make("h3", "", group)); }
+    b.type = "button";
+    b.title = OUT[r.o];
+    b.appendChild(make("span", "dot"));
+    b.appendChild(document.createTextNode(r.t));
+    b.addEventListener("click", function () { pick(i); });
+    $("runs").appendChild(b);
+    counts[r.o] = (counts[r.o] || 0) + 1;
   });
-  boxes.forEach(function (b) { b.addEventListener("change", draw); });
-  document.getElementById("openall").addEventListener("click", function () {
-    document.querySelectorAll("#layers details").forEach(function (d) { d.open = true; });
+  ORDER.forEach(function (o) {
+    var li = make("li"), name = make("span");
+    name.appendChild(make("span", "dot o-" + o));
+    name.appendChild(document.createTextNode(OUT[o]));
+    li.appendChild(name); li.appendChild(make("b", "", String(counts[o] || 0)));
+    $("tally").appendChild(li);
   });
-  document.getElementById("reset").addEventListener("click", function () {
-    boxes.forEach(function (b) { b.checked = true; });
-    draw();
+  $("go").addEventListener("click", run);
+  $("step").addEventListener("click", function () {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (pos >= RUNS[cur].steps.length) { reset(); }
+    stepOnce();
   });
-  draw();
+  $("reset").addEventListener("click", reset);
+  pick(0);
 }());
 </script>
 </body>
