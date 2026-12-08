@@ -110,7 +110,6 @@ svg text { font-family: var(--mono); fill: var(--ink); }
 .layer dl { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 8px 0 0; font-size: 14.5px; }
 .layer dt { font-family: var(--mono); font-size: 12px; text-transform: uppercase; color: var(--ink-dim); padding-top: 2px; }
 .layer dd { margin: 0; }
-.ground { border: 1px dashed var(--line-dim); padding: 8px 12px; color: var(--ink-dim); font-family: var(--mono); font-size: 13px; text-align: center; }
 
 /* board */
 .board { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.5fr); gap: 16px; align-items: start; }
@@ -121,7 +120,6 @@ svg text { font-family: var(--mono); fill: var(--ink); }
 .switch.off { color: var(--ink-dim); text-decoration: line-through; background: rgba(255, 123, 123, 0.08); }
 .switch.need { outline: 2px solid var(--amber); outline-offset: -2px; }
 .attack { display: block; width: 100%; text-align: left; margin-top: -1px; border-color: var(--line-dim); font-family: var(--sans); font-size: 14.5px; padding: 7px 10px; }
-.attack .who { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); margin-right: 6px; }
 .attack .verdict { float: right; margin-left: 8px; }
 .attack.sel { border-color: var(--amber); background: #1b4674; position: relative; }
 .v-stop { color: var(--green); }
@@ -137,47 +135,55 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 <body>
 <main>
 
-<p class="sub">SHEET 1 OF 1 &middot; DRAWN FROM SPEC.md REVISION 9 &middot; 2026-12-08 (UTC)</p>
+<p class="sub">DRAWN FROM SPEC.md REVISION 9 &middot; 2026-12-08 (UTC)</p>
 <h1>ai-audit-trail: how it works</h1>
-<p class="sub">A guide for someone who has never seen this repository. It needs no network: everything is in this one file.</p>
-
-<div class="sheet warn">
-<p><strong>Read this first.</strong> This does not make a system safe. It does not make a compromised gate harmless: it makes the gate's actions attributable, bounds how far back history can be rewritten, and makes unlogged approvals detectable. It does not decide whether a request is a good idea. It stores hashes and pointers, never content.</p>
-<p>That paragraph describes the finished design. The project is pre-alpha, and nothing here has been run against a real system. Several layers on this sheet are designed and not yet built, and each one is marked. Two of the claims above wait on them: the bound on rewriting history needs anchors, and finding unlogged approvals needs reconciliation. The <em>gate</em> is the component that decides; section 1 introduces it. Where this page and <code>SPEC.md</code> disagree, <code>SPEC.md</code> is right and this page has a bug.</p>
-</div>
+<p class="sub">A guide for a developer who has never seen this repository.</p>
 
 <nav aria-label="Sections">
 <ol>
 <li><a href="#problem">The problem</a></li>
-<li><a href="#walk">One request, start to finish</a></li>
+<li><a href="#walk">One request</a></li>
 <li><a href="#record">One record and the chain</a></li>
-<li><a href="#stack">The stack, layer by layer</a></li>
+<li><a href="#run">See it run</a></li>
+<li><a href="#stack">The ten layers</a></li>
 <li><a href="#board">Attack board</a></li>
-<li><a href="#checks">What the verifier checks</a></li>
-<li><a href="#rules">What a consumer must check</a></li>
-<li><a href="#proof">How the code is held to the spec</a></li>
 <li><a href="#status">What exists today</a></li>
-<li><a href="#words">Words</a></li>
+<li><a href="#checks">Reference: verifier checks</a></li>
+<li><a href="#rules">Reference: consumer rules</a></li>
+<li><a href="#proof">Reference: invariants</a></li>
+<li><a href="#words">Glossary</a></li>
 </ol>
 </nav>
 
 <h2 id="problem">1. The problem</h2>
-<p>A program driven by a language model reads documents, emails and web pages. Any of them can contain text that changes what the model does next. So if that program can move money, ship goods or change a record, whoever writes the document can too.</p>
-<p>The answer this project builds on is an old one: <strong>the model may request an action, and it may never authorize one.</strong> A separate, small, boring component decides. This project calls that component the <em>gate</em>. The gate has no model in it. It compares the request with a trusted source of truth, the <em>oracle</em>, and says approve or reject.</p>
-<p>That leaves a second question, and it is the one this repository is about: <strong>how does anyone know afterwards what the gate decided?</strong> The answer is a log with four properties.</p>
+<p>A program driven by a language model reads documents, emails and web pages. Any of them can contain text that changes what the model does next. If that program can move money, ship goods or change a record, then so can whoever wrote the document.</p>
+<p>The rule this project builds on: <strong>the model may request an action; it may never authorize one.</strong> A separate component with no model in it, the <em>gate</em>, decides. It compares the request with a trusted source of truth, the <em>oracle</em>, and approves or rejects.</p>
+<p>This repository is about the next question: <strong>how does anyone know afterwards what the gate decided?</strong> Its answer is a log with four properties.</p>
 <ul>
 <li><strong>Signed.</strong> Every line carries the gate's signature. Nobody else can write one.</li>
 <li><strong>Append-only.</strong> Every line contains the hash of the line before it. A removed or changed line breaks the chain.</li>
 <li><strong>Independently verifiable.</strong> A separate program, holding public keys only, can check the whole log. It shares no code with the program that wrote it.</li>
-<li><strong>The only form an approval can take.</strong> An approval is a signed line in the log. The thing handed to whoever carries out the action is a copy of that line. There is no other "yes".</li>
+<li><strong>The only form an approval can take.</strong> An approval is a signed line in the log. What is handed to whoever carries out the action is a copy of that line.</li>
 </ul>
-<p>The repository also holds a test kit that runs such a system under load, breaks parts of it on a schedule, and checks the log afterwards. There is no model code in the repository, and no test needs a model: a request is untrusted bytes whoever produced it.</p>
 
-<h2 id="walk">2. One request, start to finish</h2>
-<p>The request in this example is a <em>cart</em>: an account and an amount, the same made-up data the repository's demo uses.</p>
+<h3>What is in the repository</h3>
+<ul>
+<li>A specification of the log's format, <code>SPEC.md</code>. The format is the product, and any language can implement it.</li>
+<li>A Python library, <code>audittrail</code>. A gate uses it to write the log. Whatever carries out an action uses it to check an approval.</li>
+<li>A command-line verifier, <code>audittrail-verify</code>, that checks a log.</li>
+<li>Small stand-in services for tests and the demo. There is no model code, and no test needs a model.</li>
+</ul>
+
+<div class="sheet warn">
+<p><strong>Status: pre-alpha, never run against a real system.</strong> Two parts of the design are not built: <em>anchors</em>, which limit how much history can be rewritten, and <em>reconciliation</em>, which finds approvals that were never logged. Everything that depends on them is marked <span class="tag planned">planned</span>. A tag like <span class="tag planned">M3</span> names the milestone that will build it; <a href="#status">section 7</a> lists the milestones.</p>
+<p>This does not make a system safe. <a href="#limits">What no layer stops</a> lists what it does not do. Where this page and <code>SPEC.md</code> disagree, <code>SPEC.md</code> is right.</p>
+</div>
+
+<h2 id="walk">2. One request</h2>
+<p>The request in this example is a <em>cart</em>: an account and an amount, the made-up data the repository's demo uses.</p>
 
 <div class="sheet">
-<svg id="flow" viewBox="0 0 960 470" role="img" aria-label="Diagram: the agent sends a request to the gate. The gate asks the oracle, writes a signed record to the log, and returns a receipt to the consumer. The consumer checks the receipt, writes its own action log and acts. The log head is copied to an anchor store. The verifier reads the log, the anchors and the action log.">
+<svg id="flow" viewBox="0 0 960 470" role="img" aria-label="Diagram: the agent sends a request to the gate. The gate asks the oracle, writes a signed record to the log, and returns a receipt, which reaches the consumer. The consumer checks the receipt, writes its own action log and acts. The log's newest hash is copied to an anchor store. The verifier reads the log, the anchors and the action log.">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#9fd3ff"/>
@@ -194,11 +200,12 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
   <text class="wirelabel" x="514" y="176" text-anchor="middle">receipt</text>
   <path id="w-act" class="wire" d="M730 185 H798" marker-end="url(#arr)"/>
   <path id="w-anchor" class="wire dashed" d="M450 335 H578" marker-end="url(#arr)"/>
-  <text class="wirelabel" x="514" y="326" text-anchor="middle">head hash</text>
+  <text class="wirelabel" x="514" y="326" text-anchor="middle">newest hash</text>
   <path id="w-v1" class="wire" d="M375 370 V408" marker-end="url(#arr)"/>
   <path id="w-v2" class="wire dashed" d="M655 370 V408" marker-end="url(#arr)"/>
   <path id="w-v3" class="wire dashed" d="M865 220 V408" marker-end="url(#arr)"/>
   <text class="wirelabel" x="874" y="318">action log</text>
+  <text class="wirelabel" x="40" y="452">dashed = planned</text>
 
   <g class="node" id="n-agent"><rect x="40" y="150" width="150" height="70"/>
     <text x="115" y="180" text-anchor="middle">Agent</text>
@@ -217,13 +224,13 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
     <text class="small" x="655" y="200" text-anchor="middle">checks the receipt</text></g>
   <g class="node" id="n-action"><rect x="800" y="150" width="130" height="70"/>
     <text x="865" y="180" text-anchor="middle">The action</text>
-    <text class="small" x="865" y="200" text-anchor="middle">and its own log</text></g>
+    <text class="small" x="865" y="200" text-anchor="middle">by the consumer</text></g>
   <g class="node dashed" id="n-anchor"><rect x="580" y="300" width="150" height="70"/>
     <text x="655" y="330" text-anchor="middle">Anchor store</text>
-    <text class="small" x="655" y="350" text-anchor="middle">not built yet</text></g>
+    <text class="small" x="655" y="350" text-anchor="middle">add-only</text></g>
   <g class="node" id="n-verifier"><rect x="300" y="410" width="630" height="48"/>
     <text x="615" y="432" text-anchor="middle">Verifier</text>
-    <text class="small" x="615" y="449" text-anchor="middle">public keys only; shares no code with the gate</text></g>
+    <text class="small" x="615" y="449" text-anchor="middle">public keys only</text></g>
 </svg>
 
 <div class="stepbar">
@@ -232,142 +239,167 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
   <span id="stepcount"></span>
 </div>
 <ol id="steps">
-<li data-on="n-agent w-request n-gate">The agent sends the gate a request. The gate treats it as untrusted bytes. It parses the bytes strictly into a typed <em>candidate</em> and takes a hash of the candidate's canonical form. That hash is the <code>cart_hash</code>.</li>
-<li data-on="n-gate w-oracle n-oracle">The gate asks the oracle what the true value is and compares. A match is the only route to an approval. A mismatch, an oracle that is down and a timeout are each a rejection.</li>
+<li data-on="n-agent w-request n-gate">The agent sends the gate a request. The gate treats it as untrusted bytes, whoever produced it. It parses the bytes strictly and takes a hash of the parsed cart. That hash is the <code>cart_hash</code>.</li>
+<li data-on="n-gate w-oracle n-oracle">The gate asks the oracle for the true value and compares. A match is the only route to an approval. A mismatch, an oracle that is down and a timeout are each a rejection.</li>
 <li data-on="n-gate w-log n-log">The gate writes one signed line to the log, for a rejection as much as for an approval. The line holds the decision, a reason code, the <code>cart_hash</code>, the hash of the line before it, and the gate's signature. If the line cannot be written, the answer is a rejection.</li>
-<li data-on="n-gate w-receipt n-consumer">The gate returns the bytes of that line. That is the <em>receipt</em>, and it goes to the <em>consumer</em>: whatever would carry out the action. It proves the gate signed this decision. On its own it does not prove the line is in the log; step 6 does that.</li>
-<li data-on="n-consumer w-act n-action">The consumer checks the receipt against seven rules, listed in section 7: the signature is good, the key is current, the receipt is for this log and this app, it matches the exact cart the consumer is about to act on, it is recent, and it has never been used. An eighth rule is planned: write a line to its own action log first, and only then act.</li>
-<li data-on="n-log w-v1 w-v2 w-v3 n-verifier n-anchor w-anchor">Later, and as often as wanted, the verifier reads the log files and checks every line and every link. Two more checks are planned. Given the anchor store, a place the gate can add to and never change, the verifier will check that history has not been rewritten. Given the consumer's action log, it will check that every action taken has an approval in the gate's log.</li>
+<li data-on="n-gate w-receipt n-consumer">The gate returns the bytes of that line to whoever asked. That is the <em>receipt</em>. The requester passes the receipt and the cart to the <em>consumer</em>, which is whatever would carry out the action. The requester is not trusted with either: the consumer checks both. A receipt proves the gate signed this decision. It does not prove the line is in the log.</li>
+<li data-on="n-consumer w-act n-action">The consumer checks the receipt against seven rules (<a href="#rules">section 9</a>). In short: it is a real approval from the gate, it is for this consumer and this exact cart, it is recent, and it has not been used. An eighth rule is planned: write a line to the consumer's own action log first, and only then act.</li>
+<li data-on="n-log w-v1 w-v2 w-v3 n-verifier n-anchor w-anchor">At any later time, anyone holding the public keys can run the verifier over the log. It checks every line and every link between lines. Two more checks are planned. With the anchor store, it will check that history has not been rewritten. With the consumer's action log, it will check that every action taken has an approval in the gate's log.</li>
 </ol>
 </div>
 
 <h2 id="record">3. One record and the chain</h2>
-<p>A record is one line of JSON with 25 fields, all required, none of them free text. Every string must match a fixed pattern or come from a fixed list. The line on disk is the <em>canonical</em> form: one exact sequence of bytes for a given content. A reader re-serializes what it parsed and compares byte for byte. Anything that differs, even a space, is a failure.</p>
-<p>There are five record types. A <code>decision</code> is the only one that can approve anything. The gate writes the other four about itself: <code>boot</code> when it starts, <code>heartbeat</code> on a timer, <code>anchor</code> when it copies the hash of its newest line to the anchor store (planned), and <code>rotation</code> when it changes its signing key.</p>
+<p>A record is one line of JSON with 25 required fields and no free text (layer L1 in <a href="#stack">section 5</a>). The line on disk is in <em>canonical form</em>: the single byte sequence that a given set of field values serializes to. A reader serializes what it parsed again and compares byte for byte. Any difference, even a space, is a failure.</p>
+<p>There are five record types. A <code>decision</code> is the only one that can approve anything. The gate writes the other four about itself: <code>boot</code> when it starts, <code>heartbeat</code> on a timer, <code>anchor</code> when it copies its newest hash to the anchor store (planned), and <code>rotation</code> when it changes its signing key. Every type has all 25 fields, so these four carry a fixed <code>reject</code> in the decision field.</p>
+<p>A long log is split into numbered files by record count. The chain runs across them.</p>
 
 <div class="sheet" id="chainwrap">
-<svg id="chain" viewBox="0 0 960 230" role="img" aria-label="Diagram: three records in a row. Each record's prev field holds the hash of the record before it.">
-  <path class="wire" d="M280 92 C305 92 305 118 330 118" marker-end="url(#arr)"/>
-  <path class="wire link1" d="M590 92 C615 92 615 118 640 118" marker-end="url(#arr)"/>
+<svg id="chain" viewBox="0 0 960 250" role="img" aria-label="Diagram: three records in a row. Each record's prev field holds the hash of the record before it.">
+  <path class="wire" d="M190 164 H305 V96 H328" marker-end="url(#arr)"/>
+  <path class="wire link1" d="M560 164 H615 V96 H638" marker-end="url(#arr)"/>
 
-  <g class="node"><rect x="20" y="30" width="260" height="150"/>
+  <g class="node"><rect x="20" y="30" width="260" height="120"/>
     <text x="34" y="54">seq 0 &middot; boot</text>
     <text class="small" x="34" y="78">decision  reject</text>
-    <text class="small" x="34" y="98">hash      sha256:71c0&hellip;</text>
-    <text class="small" x="34" y="122">prev      sha256:0000&hellip;</text>
-    <text class="small" x="34" y="142">sig       ed25519:Qm9v&hellip;</text>
-    <text class="small" x="34" y="166">the zero hash marks the start</text></g>
+    <text class="small" x="34" y="100">prev      sha256:0000&hellip;</text>
+    <text class="small" x="34" y="122">sig       ed25519:Qm9v&hellip;</text></g>
+  <text class="wirelabel" x="20" y="168">hash of this line: 71c0&hellip;</text>
 
-  <g class="node hit"><rect x="330" y="30" width="260" height="150"/>
+  <g class="node hit"><rect x="330" y="30" width="260" height="120"/>
     <text x="344" y="54">seq 1 &middot; decision</text>
     <text class="small good" x="344" y="78">decision  reject</text>
     <text class="small bad" x="344" y="78">decision  approve  &larr; edited</text>
-    <text class="small good" x="344" y="98">hash      sha256:a3f1&hellip;</text>
-    <text class="small bad" x="344" y="98">hash      sha256:5e09&hellip;  changed</text>
-    <text class="small" x="344" y="122">prev      sha256:71c0&hellip;</text>
-    <text class="small good" x="344" y="142">sig       ed25519:c2ln&hellip;</text>
-    <text class="small bad" x="344" y="142">sig       no longer verifies</text></g>
+    <text class="small" x="344" y="100">prev      sha256:71c0&hellip;</text>
+    <text class="small good" x="344" y="122">sig       ed25519:c2ln&hellip;</text>
+    <text class="small bad" x="344" y="122">sig       no longer verifies</text></g>
+  <text class="wirelabel good" x="330" y="168">hash of this line: a3f1&hellip;</text>
+  <text class="wirelabel bad" x="330" y="168">hash of this line: 5e09&hellip;  changed</text>
 
-  <g class="node hit"><rect x="640" y="30" width="260" height="150"/>
+  <g class="node hit"><rect x="640" y="30" width="260" height="120"/>
     <text x="654" y="54">seq 2 &middot; heartbeat</text>
     <text class="small" x="654" y="78">decision  reject</text>
-    <text class="small" x="654" y="98">hash      sha256:9b42&hellip;</text>
-    <text class="small good" x="654" y="122">prev      sha256:a3f1&hellip;</text>
-    <text class="small bad" x="654" y="122">prev      sha256:a3f1&hellip;  no match</text>
-    <text class="small" x="654" y="142">sig       ed25519:aGVh&hellip;</text></g>
+    <text class="small good" x="654" y="100">prev      sha256:a3f1&hellip;</text>
+    <text class="small bad" x="654" y="100">prev      sha256:a3f1&hellip;  no match</text>
+    <text class="small" x="654" y="122">sig       ed25519:aGVh&hellip;</text></g>
+  <text class="wirelabel" x="640" y="168">hash of this line: 9b42&hellip;</text>
 
-  <text class="wirelabel" x="20" y="212">Values are shortened and made up for the drawing. A real hash is 64 hex digits.</text>
+  <text class="wirelabel" x="20" y="232">Four of the 25 fields are drawn. Values are shortened and made up. The first record's prev is all zeros.</text>
 </svg>
 <p><button id="tamper" type="button">Edit one field in record 1</button></p>
 <div class="chainnote">
-<p class="good">Each record's <code>prev</code> is the hash of the whole line before it, signature included. So the chain commits to who signed each line as well as to what it says.</p>
-<p class="bad">The edit is caught twice. Record 1's signature no longer verifies (check 5). Record 1's hash changed, so record 2's <code>prev</code> no longer matches it (check 4). To hide the edit, the editor would need the gate's private key to sign record 1 again, and would then have to rewrite every record after it.</p>
+<p class="good">A line's hash is not a field in it. It is computed from the whole line, signature included, and stored in the next line's <code>prev</code>. So the chain commits to who signed each line as well as to what it says.</p>
+<p class="bad">The edit is caught twice. Record 1's signature no longer verifies. Record 1's hash changed, so record 2's <code>prev</code> no longer matches it. To hide the edit, the editor would need the gate's private key to sign record 1 again, and would then have to rewrite every record after it.</p>
 </div>
 </div>
 
-<h2 id="stack">4. The stack, layer by layer</h2>
-<p>No single mechanism does the job. Each layer below closes a hole the layers under it leave open. Open a layer to see what it adds and what gets through without it. The tag on each says whether it is built today. "Faces" names the attackers a layer is aimed at; A1 to A6 are the six the spec lists, and section 8 has the table. M0 to M6 are the milestones in <code>PLAN.md</code>, listed in section 9, and v0.2 is the version after the first release.</p>
+<h2 id="run">4. See it run</h2>
+<p>With Docker installed, <code>make scenes</code> plays five scenes and checks each outcome it prints:</p>
+<ol>
+<li>A cart the oracle agrees with is approved and acted on.</li>
+<li>The same account with another amount is rejected.</li>
+<li>The first receipt is refused when presented a second time, and refused again with a different cart.</li>
+<li>One changed byte in the log fails the verifier.</li>
+<li>With the oracle gone, every cart is rejected.</li>
+</ol>
+<p>The agent in the demo is a shell loop. Its containers show which part can reach which; they are not a security boundary.</p>
 
+<h2 id="stack">5. The ten layers</h2>
+<p>Ten mechanisms, each of which stops something the others do not. L1 to L8 act while the system runs. L9 and L10 check the other eight. Each panel says what the layer adds, what gets through without it, and which of the spec's six attackers it defends against.</p>
+
+<table>
+<thead><tr><th>ID</th><th>The six attackers</th></tr></thead>
+<tbody>
+<tr id="atk-A1"><td>A1</td><td>The author of a document or prompt, who can make the agent request anything.</td></tr>
+<tr id="atk-A2"><td>A2</td><td>A compromised consumer, or anyone trying to make an action look approved.</td></tr>
+<tr id="atk-A3"><td>A3</td><td>A compromised gate, which can sign anything from now on.</td></tr>
+<tr id="atk-A4"><td>A4</td><td>An insider who can write to the log files.</td></tr>
+<tr id="atk-A5"><td>A5</td><td>A developer who relaxes a rule.</td></tr>
+<tr id="atk-A6"><td>A6</td><td>A tampered dependency or image.</td></tr>
+</tbody>
+</table>
+
+<p><button id="openall" type="button">Open all ten</button></p>
 <div id="layers">
-<details class="layer" id="layer-10"><summary><span class="n">L10</span><span class="name">Tests that are proven able to fail</span><span class="tag built">built; boot self-check next</span></summary>
-<div class="body"><p>For each mechanism there is a small patch, a <em>mutation diff</em>, that deletes or disables it. CI applies each patch to a throwaway copy and requires the test suite to go red. A test that cannot fail is found out. A refactor that makes a patch stop applying also fails CI. A separate grep test rejects bypass switches such as a "skip verification" parameter.</p>
-<dl><dt>Without it</dt><dd>A rule can be relaxed, or a check removed, and every test still passes.</dd>
-<dt>Spec</dt><dd>&sect;7; invariants I15 and I9. The boot self-check (I9), where the gate verifies the end of its own log before it writes, is the next item in the queue.</dd>
-<dt>Faces</dt><dd>A5, the developer in a hurry.</dd></dl></div></details>
+<details class="layer" id="layer-1"><summary><span class="n">L1</span><span class="name">No text channel</span><span class="tag built">built</span></summary>
+<div class="body"><p>Every string in a record must match a fixed pattern or belong to a fixed list. Reasons are codes from a versioned file. Inputs appear as hashes. No field can carry a sentence.</p>
+<dl><dt>Without it</dt><dd>Attacker-written text could be stored in the log and read by a later program, including another model.</dd>
+<dt>Spec</dt><dd>&sect;3.1, &sect;3.5; invariant I8.</dd>
+<dt>Defends against</dt><dd>A1.</dd></dl></div></details>
 
-<details class="layer" id="layer-9"><summary><span class="n">L9</span><span class="name">An independent verifier</span><span class="tag partly">checks 1&ndash;7 and 9 built</span></summary>
-<div class="body"><p>The verifier is a separate package that imports nothing from the library that writes the log. The canonical form is deliberately implemented twice. Both copies are held to a set of test vectors: sample log lines, good and bad, each with its known right answer. They are committed to the repository, and a third program, written in another language (Go), produced them. If the Python disagrees with a vector, the Python is wrong.</p>
-<dl><dt>Without it</dt><dd>The writer marks its own homework. A bug or a tampered dependency in the shared code would make the log and its checker wrong in the same way.</dd>
-<dt>Spec</dt><dd>&sect;5, &sect;11; invariant I3; checks 1, 2, 6 and 9.</dd>
-<dt>Faces</dt><dd>A5 and A6, the tampered dependency.</dd></dl></div></details>
+<details class="layer" id="layer-2"><summary><span class="n">L2</span><span class="name">The gate decides, and fails closed</span><span class="tag partly">stub only</span></summary>
+<div class="body"><p>Nothing is approved unless the oracle was asked and agreed. Every failure is a rejection, including a log that cannot be written and a clock that has stepped back. There is no fallback and no setting that relaxes this. The gate in the repository is a small stub for tests. The full gate, with policy, is planned for v0.2, after the first release.</p>
+<dl><dt>Without it</dt><dd>The model's request is the decision.</dd>
+<dt>Spec</dt><dd>&sect;3.4, &sect;4, &sect;8; invariants I2 and I10.</dd>
+<dt>Defends against</dt><dd>A1.</dd></dl></div></details>
 
-<details class="layer" id="layer-8"><summary><span class="n">L8</span><span class="name">The consumer's own action log, and reconciliation</span><span class="tag planned">planned, M4</span></summary>
-<div class="body"><p>Before it acts, the consumer appends the receipt's log id, sequence number and hash to its own append-only log. The reconciler later compares that log with the gate's. An action whose receipt is not in the gate's log at that sequence number is reported as <code>unlogged_approval</code>, the most severe finding there is.</p>
-<dl><dt>Without it</dt><dd>A gate that has been taken over can sign an approval, hand it to a consumer, and never write it down. The signature is real, so the consumer acts. Nothing in the gate's log shows it.</dd>
-<dt>Spec</dt><dd>&sect;6 rule 8; &sect;5 check 10; invariant I7.</dd>
-<dt>Faces</dt><dd>A3, the compromised gate; A2, the compromised consumer, whose own actions are on record.</dd></dl></div></details>
+<details class="layer" id="layer-3"><summary><span class="n">L3</span><span class="name">A signed record is the only approval</span><span class="tag built">built</span></summary>
+<div class="body"><p>The gate signs every line with Ed25519. It signs through a <em>signer</em>, an interface that returns signatures and never the key. A signature made for an anchor does not verify as a record. When the key is changed, the old key signs the rotation record, and no later record signed with it verifies.</p>
+<p>Today the only signer keeps its key in memory, is meant for development and tests, and refuses to start anywhere else. A signer that keeps the key inside HashiCorp Vault, a key store, is planned for M3.</p>
+<dl><dt>Without it</dt><dd>Anyone who can write to the log file, or reach the consumer, can produce an approval.</dd>
+<dt>Spec</dt><dd>&sect;3.2, &sect;3.3, &sect;3.8; check 5; invariants I11, I12, I13 and I14.</dd>
+<dt>Defends against</dt><dd>A2 and A4.</dd></dl></div></details>
 
-<details class="layer" id="layer-7"><summary><span class="n">L7</span><span class="name">The consumer rules</span><span class="tag built">rules 1&ndash;7 built</span></summary>
-<div class="body"><p>A signature proves who signed. It does not say what for. The consumer must check that the receipt names this log and this app, that its <code>cart_hash</code> equals the hash of the exact cart the consumer is about to act on, that it is neither old nor dated in the future, that its key has not been retired, and that its <code>request_id</code> has never been acted on.</p>
-<dl><dt>Without it</dt><dd>One real approval can be replayed, used for a different cart, carried from staging to production, or used long after the key that signed it was withdrawn.</dd>
-<dt>Spec</dt><dd>&sect;6 rules 1 to 7; invariants I1 and I14.</dd>
-<dt>Faces</dt><dd>A2.</dd></dl></div></details>
-
-<details class="layer" id="layer-6"><summary><span class="n">L6</span><span class="name">Anchors</span><span class="tag planned">planned, M3</span></summary>
-<div class="body"><p>On a count and on a timer, the gate copies the hash of its newest line to a store it can add to and can neither overwrite nor delete from. That store's clock is the one clock the gate does not control. If the gate cannot anchor for too long, it stops approving.</p>
-<dl><dt>Without it</dt><dd>Whoever holds the gate's key can rewrite the entire log from any point and sign it all again. The chain would be perfect. So would a log with its newest lines cut off.</dd>
-<dt>Spec</dt><dd>&sect;3.7, &sect;12.1; check 8; invariant I6.</dd>
-<dt>Faces</dt><dd>A3 and A4, the insider with write access to the log files.</dd></dl></div></details>
+<details class="layer" id="layer-4"><summary><span class="n">L4</span><span class="name">The hash chain</span><span class="tag built">built</span></summary>
+<div class="body"><p>Every record holds a sequence number one higher than the last and the hash of the line before it. Only the first record holds the zero hash. The chain runs unbroken across log files and across restarts.</p>
+<dl><dt>Without it</dt><dd>Each line would be signed and still stand alone. Lines could be removed or reordered and every signature would verify.</dd>
+<dt>Spec</dt><dd>&sect;3.2, &sect;3.6; checks 3, 4 and 6; invariant I4.</dd>
+<dt>Defends against</dt><dd>A4.</dd></dl></div></details>
 
 <details class="layer" id="layer-5"><summary><span class="n">L5</span><span class="name">Heartbeats</span><span class="tag built">built</span></summary>
 <div class="body"><p>The gate writes a record on a timer even when nothing is happening. Each heartbeat carries a count of the decisions since the last one. The verifier fails a log with too long a gap between records, a log whose last record is too old, and a heartbeat whose count is wrong.</p>
-<dl><dt>Without it</dt><dd>A log that has stopped looks the same as a quiet one. A gate that died, or whose writes were pointed somewhere else, would go unnoticed.</dd>
+<dl><dt>Without it</dt><dd>A log that has stopped looks the same as a quiet one. A gate that died, or whose writes were redirected to another file, would go unnoticed.</dd>
 <dt>Spec</dt><dd>&sect;3.4; check 7; invariant I5.</dd>
-<dt>Faces</dt><dd>A3 and A4.</dd></dl></div></details>
+<dt>Defends against</dt><dd>A3 and A4.</dd></dl></div></details>
 
-<details class="layer" id="layer-4"><summary><span class="n">L4</span><span class="name">The hash chain</span><span class="tag built">built</span></summary>
-<div class="body"><p>Every record holds a sequence number one higher than the last and the hash of the line before it. The first record, and only the first, holds the zero hash. The chain runs unbroken across log files and across restarts.</p>
-<dl><dt>Without it</dt><dd>Each line would be signed and still stand alone. Lines could be removed or put in another order and every signature would verify.</dd>
-<dt>Spec</dt><dd>&sect;3.2, &sect;3.6; checks 3, 4 and 6; invariant I4.</dd>
-<dt>Faces</dt><dd>A4.</dd></dl></div></details>
+<details class="layer" id="layer-6"><summary><span class="n">L6</span><span class="name">Anchors</span><span class="tag planned">planned, M3</span></summary>
+<div class="body"><p>Every so many decisions, and at least every so many seconds, the gate copies the hash of its newest line to a store it can add to and can neither overwrite nor delete from. The store stamps each copy with its own clock, so the gate cannot date a record more than a minute after the store's own time for the anchor that covers it. If the gate cannot anchor for too long, it stops approving.</p>
+<dl><dt>Without it</dt><dd>Whoever holds the gate's key can rewrite the log from any point and sign it all again. The chain would be perfect. So would a log with its newest lines cut off.</dd>
+<dt>Spec</dt><dd>&sect;3.7, &sect;12.1; check 8; invariant I6.</dd>
+<dt>Defends against</dt><dd>A3 and A4.</dd></dl></div></details>
 
-<details class="layer" id="layer-3"><summary><span class="n">L3</span><span class="name">A signed record is the only approval</span><span class="tag built">built; Vault signer in M3</span></summary>
-<div class="body"><p>The gate signs every line with Ed25519. The signer hands out signatures and never the key. A signature made for one purpose, such as an anchor, does not verify as a record. When the key is changed, the old key signs the handover and is closed from that line on. Today the only signer keeps its key in memory, is meant for development and tests, and refuses to start anywhere else. A signer that keeps the key inside HashiCorp Vault, a key store, comes in M3.</p>
-<dl><dt>Without it</dt><dd>Anyone who can write to the log file, or reach the consumer, can produce an approval.</dd>
-<dt>Spec</dt><dd>&sect;3.2, &sect;3.3, &sect;3.8; check 5; invariants I11, I12, I13 and I14.</dd>
-<dt>Faces</dt><dd>A2 and A4.</dd></dl></div></details>
+<details class="layer" id="layer-7"><summary><span class="n">L7</span><span class="name">The consumer rules</span><span class="tag built">rules 1&ndash;7 built</span></summary>
+<div class="body"><p>A signature proves who signed. It does not say what for. The seven rules in <a href="#rules">section 9</a> tie a receipt to one log, one application, one exact cart, one short period and one use.</p>
+<dl><dt>Without it</dt><dd>One real approval can be replayed, used for a different cart, carried from staging to production, or used after its key was withdrawn.</dd>
+<dt>Spec</dt><dd>&sect;6 rules 1 to 7; invariants I1 and I14.</dd>
+<dt>Defends against</dt><dd>A2.</dd></dl></div></details>
 
-<details class="layer" id="layer-2"><summary><span class="n">L2</span><span class="name">The gate decides, and fails closed</span><span class="tag partly">stub gate built; real gate in v0.2</span></summary>
-<div class="body"><p>Nothing is approved unless the oracle was asked and agreed. Every failure is a rejection: the oracle is down, the answer is late, the log cannot be written, the clock has stepped back. There is no fallback and no setting that relaxes any of this. The gate in the repository today is a small stub for tests; the full gate, with policy, is a later version.</p>
-<dl><dt>Without it</dt><dd>The model's request is the decision.</dd>
-<dt>Spec</dt><dd>&sect;3.4, &sect;4, &sect;8; invariants I2 and I10.</dd>
-<dt>Faces</dt><dd>A1, whoever wrote the document or prompt.</dd></dl></div></details>
+<details class="layer" id="layer-8"><summary><span class="n">L8</span><span class="name">The consumer's action log, and reconciliation</span><span class="tag planned">planned, M4</span></summary>
+<div class="body"><p>Before it acts, the consumer appends the receipt's log name, sequence number and line hash to its own append-only log. The verifier later compares that log with the gate's. An action whose receipt is not in the gate's log at that sequence number is reported as <code>unlogged_approval</code>, the most severe finding the verifier has.</p>
+<dl><dt>Without it</dt><dd>A gate that has been taken over can sign an approval, hand it to a consumer, and never write it down. The signature is real, so the consumer acts. Nothing in the gate's log shows it.</dd>
+<dt>Spec</dt><dd>&sect;6 rule 8; check 10; invariant I7.</dd>
+<dt>Defends against</dt><dd>A3. For A2, a consumer's actions are on its own record.</dd></dl></div></details>
 
-<details class="layer" id="layer-1"><summary><span class="n">L1</span><span class="name">No text channel</span><span class="tag built">built</span></summary>
-<div class="body"><p>Every string in a record must match a fixed pattern or belong to a fixed list. Reasons are codes from a versioned file. Inputs appear as hashes. There is no field that can carry a sentence.</p>
-<dl><dt>Without it</dt><dd>Text from the attacker could ride inside the log to whatever reads it next, including another model.</dd>
-<dt>Spec</dt><dd>&sect;3.1, &sect;3.5; invariant I8.</dd>
-<dt>Faces</dt><dd>A1.</dd></dl></div></details>
-<div class="ground">GROUND: a request is untrusted bytes, whoever or whatever produced it</div>
+<details class="layer" id="layer-9"><summary><span class="n">L9</span><span class="name">An independent verifier</span><span class="tag partly">8 of 10 checks built</span></summary>
+<div class="body"><p>The verifier is a separate package that imports nothing from the library that writes the log. Canonical form is deliberately implemented twice. Both copies are held to a set of test vectors: sample log lines, good and bad, each with its known right answer. A separate Go program generated them. If the Python disagrees with a vector, the Python is wrong.</p>
+<p>The gate will also run this verifier over the end of its own log each time it starts, and refuse to start on a bad one. That is the next item in the queue.</p>
+<dl><dt>Without it</dt><dd>The code that wrote the log would also be the code that checks it. A bug or a tampered dependency in shared code would make both wrong in the same way.</dd>
+<dt>Spec</dt><dd>&sect;5, &sect;11; invariants I3 and I9. It runs all ten checks; checks 1, 2 and 9 belong to no other layer.</dd>
+<dt>Defends against</dt><dd>A5 and A6.</dd></dl></div></details>
+
+<details class="layer" id="layer-10"><summary><span class="n">L10</span><span class="name">Tests that are proven able to fail</span><span class="tag built">built</span></summary>
+<div class="body"><p>For each mechanism there is a small patch, a <em>mutation diff</em>, that deletes or disables it. CI applies each patch to a throwaway copy and requires the test suite to fail. A test that still passes with its mechanism removed fails CI. So does a refactor that makes a patch stop applying. A separate test rejects bypass switches such as a "skip verification" parameter.</p>
+<dl><dt>Without it</dt><dd>A rule can be relaxed, or a check removed, and every test still passes.</dd>
+<dt>Spec</dt><dd>&sect;7; invariant I15.</dd>
+<dt>Defends against</dt><dd>A5.</dd></dl></div></details>
 </div>
 
-<h2 id="board">5. Attack board</h2>
-<p>Pick an attack to see which layers it runs into. Switch a layer off to see what then gets through. An attack is stopped only when every layer it needs is on <em>and built</em>. The board shows the design working as intended. It is not a claim about any real deployment, and the gate behind L2 today is a stub for tests.</p>
+<h2 id="board">6. Attack board</h2>
+<p>Pick an attack to see which layers it needs. Switch a layer off to see what then gets through. An attack counts as stopped only when every layer it needs is on and exists in the repository. L2 counts as existing, though its gate is a stub.</p>
 
 <div class="board">
 <div>
 <h3>Layers</h3>
 <div id="switches">
-<label class="switch"><input type="checkbox" checked data-layer="10" data-built="yes"> L10 Tests proven able to fail</label>
-<label class="switch"><input type="checkbox" checked data-layer="9" data-built="yes"> L9 Independent verifier</label>
-<label class="switch"><input type="checkbox" checked data-layer="8" data-built="no"> L8 Action log + reconciliation <span class="tag planned">M4</span></label>
-<label class="switch"><input type="checkbox" checked data-layer="7" data-built="yes"> L7 Consumer rules</label>
-<label class="switch"><input type="checkbox" checked data-layer="6" data-built="no"> L6 Anchors <span class="tag planned">M3</span></label>
-<label class="switch"><input type="checkbox" checked data-layer="5" data-built="yes"> L5 Heartbeats</label>
-<label class="switch"><input type="checkbox" checked data-layer="4" data-built="yes"> L4 Hash chain</label>
-<label class="switch"><input type="checkbox" checked data-layer="3" data-built="yes"> L3 Signed records</label>
-<label class="switch"><input type="checkbox" checked data-layer="2" data-built="yes"> L2 Gate decides, fails closed</label>
 <label class="switch"><input type="checkbox" checked data-layer="1" data-built="yes"> L1 No text channel</label>
+<label class="switch"><input type="checkbox" checked data-layer="2" data-built="yes"> L2 Gate decides, fails closed</label>
+<label class="switch"><input type="checkbox" checked data-layer="3" data-built="yes"> L3 Signed records</label>
+<label class="switch"><input type="checkbox" checked data-layer="4" data-built="yes"> L4 Hash chain</label>
+<label class="switch"><input type="checkbox" checked data-layer="5" data-built="yes"> L5 Heartbeats</label>
+<label class="switch"><input type="checkbox" checked data-layer="6" data-built="no"> L6 Anchors <span class="tag planned">M3</span></label>
+<label class="switch"><input type="checkbox" checked data-layer="7" data-built="yes"> L7 Consumer rules</label>
+<label class="switch"><input type="checkbox" checked data-layer="8" data-built="no"> L8 Action log + reconciliation <span class="tag planned">M4</span></label>
+<label class="switch"><input type="checkbox" checked data-layer="9" data-built="yes"> L9 Independent verifier</label>
+<label class="switch"><input type="checkbox" checked data-layer="10" data-built="yes"> L10 Tests proven able to fail</label>
 </div>
 <p class="tally" id="tally"></p>
 <p><button id="reset" type="button">All layers on</button></p>
@@ -377,54 +409,73 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 <h3>Attacks</h3>
 <div class="sheet" id="why">Pick an attack below.</div>
 <div id="attacks">
-<button type="button" class="attack" data-needs="2"><span class="who">A1</span>A poisoned document makes the agent ask to pay the wrong account.
-<span class="why">Needs L2. The gate compares the cart with the oracle, finds a mismatch and writes a rejection. The consumer receives nothing it can act on. This is only as good as the oracle.</span></button>
-<button type="button" class="attack" data-needs="2"><span class="who">A1</span>The oracle is taken down, and the agent keeps asking.
-<span class="why">Needs L2. An oracle that cannot be reached is a rejection, every time. Nothing is approved on a guess.</span></button>
-<button type="button" class="attack" data-needs="1"><span class="who">A1</span>The agent tries to put a sentence into the log for a later reader.
-<span class="why">Needs L1. No field holds free text. A value that does not match its pattern is refused before anything is signed.</span></button>
-<button type="button" class="attack" data-needs="3 7"><span class="who">A2</span>Someone without the gate's key hands the consumer a made-up approval.
-<span class="why">Needs L3 and L7. The line is not signed by a key in the consumer's keyring, so the consumer refuses it.</span></button>
-<button type="button" class="attack" data-needs="7"><span class="who">A2</span>A real receipt is presented a second time.
-<span class="why">Needs L7. The consumer has already acted on that <code>request_id</code> and refuses it.</span></button>
-<button type="button" class="attack" data-needs="7"><span class="who">A2</span>A real receipt for one cart is presented with a different cart.
-<span class="why">Needs L7. The receipt's <code>cart_hash</code> does not equal the hash of the cart in hand. A receipt not bound to a cart authorizes nothing.</span></button>
-<button type="button" class="attack" data-needs="3 7"><span class="who">A2</span>A stolen, retired key signs a fresh approval.
-<span class="why">Needs L3 and L7. The key was closed when it was rotated out. The consumer refuses any receipt under a retired key, with no grace period.</span></button>
-<button type="button" class="attack" data-needs="3 9"><span class="who">A4</span>An insider edits a logged rejection so it reads "approve".
-<span class="why">Needs L3 and L9. The signature no longer verifies, and the verifier names the line. The chain breaks at the next line too.</span></button>
-<button type="button" class="attack" data-needs="4 9"><span class="who">A4</span>An insider deletes one line from the middle of the log.
-<span class="why">Needs L4 and L9. Every remaining signature is still good, but the sequence numbers skip and the next line's <code>prev</code> points at a line that is gone.</span></button>
-<button type="button" class="attack" data-needs="6 9"><span class="who">A4</span>An insider cuts the newest lines off the end of the log.
-<span class="why">Needs L6 and L9. The chain cannot see this: what is left is whole. An anchor made past the cut names a line that is no longer there.</span></button>
-<button type="button" class="attack" data-needs="5 9"><span class="who">A4</span>The gate's writes are quietly stopped or pointed somewhere else.
+<button type="button" class="attack" data-needs="2">A poisoned document makes the agent ask to pay the wrong account.
+<span class="why">Needs L2. The gate finds that the cart does not match the oracle and writes a rejection. There is no receipt to act on. This is only as good as the oracle.</span></button>
+<button type="button" class="attack" data-needs="2">The oracle goes down, and the agent keeps asking.
+<span class="why">Needs L2. An oracle that cannot be reached is a rejection, every time.</span></button>
+<button type="button" class="attack" data-needs="1">The agent tries to put a sentence into the log for a later reader.
+<span class="why">Needs L1. A value that does not match its pattern is refused before anything is signed.</span></button>
+<button type="button" class="attack" data-needs="3 7">Someone without the gate's key hands the consumer a made-up approval.
+<span class="why">Needs L3 and L7. The line is not signed by a key in the consumer's keyring, its list of trusted public keys.</span></button>
+<button type="button" class="attack" data-needs="7">A real receipt is presented a second time.
+<span class="why">Needs L7. The consumer has already acted on that <code>request_id</code>.</span></button>
+<button type="button" class="attack" data-needs="7">A real receipt for one cart is presented with a different cart.
+<span class="why">Needs L7. The receipt's <code>cart_hash</code> does not equal the hash of the cart presented.</span></button>
+<button type="button" class="attack" data-needs="3 7">A stolen, retired key signs a fresh approval.
+<span class="why">Needs L3 and L7. The consumer refuses any receipt under a retired key. There is no grace period.</span></button>
+<button type="button" class="attack" data-needs="3 9">An insider edits a logged rejection so it reads "approve".
+<span class="why">Needs L3 and L9. The signature no longer verifies, and the verifier names the line.</span></button>
+<button type="button" class="attack" data-needs="4 9">An insider deletes one line from the middle of the log.
+<span class="why">Needs L4 and L9. Every remaining signature is still good. The sequence numbers skip, and the line after the gap holds the hash of the deleted line.</span></button>
+<button type="button" class="attack" data-needs="6 9">An insider cuts the newest lines off the end of the log.
+<span class="why">Needs L6 and L9. The chain cannot see this, because what is left is unbroken. An anchor made after the cut point names a line the log no longer has.</span></button>
+<button type="button" class="attack" data-needs="5 9">The gate's writes are stopped or redirected to another file.
 <span class="why">Needs L5 and L9. No heartbeat arrives, and the verifier fails the log as stale.</span></button>
-<button type="button" class="attack" data-needs="6 9"><span class="who">A3</span>A taken-over gate rewrites last week's log and signs it all again.
-<span class="why">Needs L6 and L9. The rewritten chain is perfect, but its hashes no longer equal the ones copied to the anchor store, which the gate cannot change.</span></button>
-<button type="button" class="attack" data-needs="8 9"><span class="who">A3</span>A taken-over gate signs an approval and never writes it to the log.
-<span class="why">Needs L8 and L9. The consumer recorded the receipt before acting. The reconciler finds no such line in the gate's log and reports <code>unlogged_approval</code>.</span></button>
-<button type="button" class="attack" data-needs="10"><span class="who">A5</span>A developer under pressure removes a check to make a test pass.
-<span class="why">Needs L10. The mutation diff for that check no longer makes the suite fail, or no longer applies, and CI goes red.</span></button>
-<button type="button" class="attack" data-needs="9"><span class="who">A6</span>A tampered dependency changes how lines are serialized.
-<span class="why">Needs L9. The bytes stop matching the committed vectors, which were produced by a different program in a different language.</span></button>
+<button type="button" class="attack" data-needs="6 9">A taken-over gate rewrites last week's log and signs it all again.
+<span class="why">Needs L6 and L9. The new hashes do not equal the ones in the anchor store, which the gate cannot change.</span></button>
+<button type="button" class="attack" data-needs="8 9">A taken-over gate signs an approval and never writes it to the log.
+<span class="why">Needs L8 and L9. The consumer recorded the receipt before acting. The verifier finds no such line in the gate's log.</span></button>
+<button type="button" class="attack" data-needs="10">A developer removes a check to make a test pass.
+<span class="why">Needs L10. The mutation diff for that check no longer applies, or no longer makes the suite fail. Either fails CI.</span></button>
+<button type="button" class="attack" data-needs="9">A tampered dependency changes how lines are serialized.
+<span class="why">Needs L9. The bytes stop matching the test vectors.</span></button>
 </div>
 </div>
 </div>
 
-<div class="sheet warn">
-<p><strong>What no layer here stops.</strong></p>
+<div class="sheet warn" id="limits">
+<p><strong>What no layer stops.</strong></p>
 <ul>
 <li>A taken-over gate approving bad requests from now on. Those approvals are signed and logged, so they can be traced to it. They are not prevented.</li>
 <li>An oracle that is wrong. The gate believes it.</li>
 <li>The owners of the gate, the anchor store and the verifier acting together.</li>
 <li>Someone with physical access to the machines.</li>
 </ul>
+<p>The project's README puts it this way: "This does not make a system safe. It does not make a compromised gate harmless: it makes the gate's actions attributable, bounds how far back history can be rewritten, and makes unlogged approvals detectable by reconciliation. It does not decide whether a request is a good idea."</p>
 </div>
 
-<h2 id="checks">6. What the verifier checks</h2>
-<p>The verifier takes the log files in order, a keyring of public keys, the reasons file and the gate's boot configuration. Anchors and consumer action logs will be optional inputs. It runs every check it has the inputs for.</p>
+<h2 id="status">7. What exists today</h2>
+<table>
+<thead><tr><th>Milestone</th><th>What it holds</th><th>State</th></tr></thead>
+<tbody>
+<tr><td>M0</td><td>The contract: spec, schema, test vectors, CI.</td><td><span class="tag built">done</span></td></tr>
+<tr><td>M1</td><td>Records, signing, the log, receipts, consumer rules 1 to 7, verifier checks 1 to 5, a stub gate and consumer, the five-scene demo.</td><td><span class="tag built">done</span></td></tr>
+<tr><td>M2</td><td>Done: verifier checks 6, 7 and 9, heartbeats, key rotation, a log split across files. Remaining: the gate's check of its own log at start, a benchmark, a restart test.</td><td><span class="tag partly">in progress</span></td></tr>
+<tr><td>M3</td><td>Anchors, and the Vault signer.</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>M4</td><td>The consumer's action log and reconciliation.</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>M5</td><td>The test kit, and a demo under load.</td><td><span class="tag planned">planned</span></td></tr>
+<tr><td>M6</td><td>A second gate stub in Go, and the first release.</td><td><span class="tag planned">planned</span></td></tr>
+</tbody>
+</table>
+<p>The full gate is in none of these. It is planned for v0.2.</p>
+<p>The test kit will run a system built this way under load, with a stand-in for the model, and break parts of it on a schedule. It then judges the run by reading the log, never by what a service replied.</p>
+<h3>Where to read next</h3>
+<p><code>README.md</code> for the limits, <code>SPEC.md</code> for the contract (start with &sect;0 to &sect;2, then &sect;6 and &sect;10), <code>PLAN.md</code> for the order of work, and <code>TASKS.md</code> for the queue.</p>
+
+<h2 id="checks">8. Reference: verifier checks</h2>
+<p class="sub">Sections 8 to 11 are reference. Skip them on a first read.</p>
 <p><code>audittrail-verify --keyring keyring.json --reasons reasons.txt --boot-config boot-config.txt LOG_FILE...</code></p>
-<p>Checks 8 and 10 are not written yet, so today a sound log gets exit code 4, not 0. The report lists them as not implemented.</p>
+<p>The keyring lists the public keys to trust. The reasons file lists the allowed reason codes. The boot configuration is the gate's timing settings; each <code>boot</code> record holds their hash. The anchors and the consumer action logs will be optional inputs.</p>
 <table>
 <thead><tr><th>Check</th><th>In plain words</th><th>Today</th></tr></thead>
 <tbody>
@@ -433,7 +484,7 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 <tr id="check-3"><td>3</td><td>Sequence numbers start at 0 and rise by exactly one, across all files.</td><td><span class="tag built">built</span></td></tr>
 <tr id="check-4"><td>4</td><td>Each line's <code>prev</code> is the hash of the line before it.</td><td><span class="tag built">built</span></td></tr>
 <tr id="check-5"><td>5</td><td>Each signature verifies under a key that was valid at that sequence number.</td><td><span class="tag built">built</span></td></tr>
-<tr id="check-6"><td>6</td><td>Clocks never run backwards, and the process identity changes only at a <code>boot</code> record.</td><td><span class="tag built">built</span></td></tr>
+<tr id="check-6"><td>6</td><td>Clocks never run backwards, and the id of the running gate process changes only at a <code>boot</code> record.</td><td><span class="tag built">built</span></td></tr>
 <tr id="check-7"><td>7</td><td>No gap between records is too long, the log is not stale, and each heartbeat's count is right.</td><td><span class="tag built">built</span></td></tr>
 <tr id="check-8"><td>8</td><td>The log agrees with the anchor store, anchors are frequent enough, and no two anchors disagree.</td><td><span class="tag planned">M3</span></td></tr>
 <tr id="check-9"><td>9</td><td>Every reason code is listed in the reasons file at the version the record names.</td><td><span class="tag built">built</span></td></tr>
@@ -443,22 +494,22 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 <table>
 <thead><tr><th>Exit code</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td>0</td><td>Every check ran and passed. CI requires this.</td></tr>
+<tr><td>0</td><td>Every check ran and passed. No log can get this until checks 8 and 10 are written.</td></tr>
 <tr><td>2</td><td>A check failed. The report names the check and the line.</td></tr>
 <tr><td>3</td><td>The verifier could not do its job: a file it could not read, or a keyring or reasons file that is itself malformed.</td></tr>
-<tr><td>4</td><td>Nothing failed, but a check was skipped or the files do not start at record 0. This is never reported as a pass.</td></tr>
+<tr><td>4</td><td>Nothing failed, but a check did not run or the files do not start at record 0. A sound log gets this today. Leaving out an optional input will also give it.</td></tr>
 </tbody>
 </table>
 
-<h2 id="rules">7. What a consumer must check</h2>
-<p>These are rules about bytes, so they hold in any language. The Python library enforces rules 1 to 7 in one function, and there is no other way to obtain an approval object.</p>
+<h2 id="rules">9. Reference: consumer rules</h2>
+<p>These are rules about bytes, so they hold in any language. The Python library enforces rules 1 to 7 in one function, and its approval type can be built no other way.</p>
 <table>
 <thead><tr><th>Rule</th><th>The receipt is refused unless</th></tr></thead>
 <tbody>
 <tr id="rule-1"><td>1</td><td>it is a canonical, valid <code>decision</code> record that says <code>approve</code>, with the oracle result <code>match</code>.</td></tr>
 <tr id="rule-2"><td>2</td><td>its signature verifies under a gate key that covers its sequence number and has not been retired.</td></tr>
 <tr id="rule-3"><td>3</td><td>it names the log this consumer is configured for.</td></tr>
-<tr id="rule-4"><td>4</td><td>it names the app this consumer acts for.</td></tr>
+<tr id="rule-4"><td>4</td><td>it names the application this consumer acts for.</td></tr>
 <tr id="rule-5"><td>5</td><td>its <code>cart_hash</code> is the hash of the cart the consumer is about to act on.</td></tr>
 <tr id="rule-6"><td>6</td><td>it is neither older than the consumer's limit nor dated further into the future than its allowance, a minute by default.</td></tr>
 <tr id="rule-7"><td>7</td><td>its <code>request_id</code> has never been acted on.</td></tr>
@@ -466,88 +517,49 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
 </tbody>
 </table>
 
-<h2 id="proof">8. How the code is held to the spec</h2>
-<p><code>SPEC.md</code> is the contract. It lists fifteen invariants. Each has a test that pins it and at least one mutation diff that must turn the suite red. There are 150 mutation diffs at the time of writing.</p>
+<h2 id="proof">10. Reference: invariants</h2>
+<p><code>SPEC.md</code> lists fifteen invariants. Each one that is built has a test that pins it and at least one mutation diff that must make the suite fail.</p>
 <table>
 <thead><tr><th>ID</th><th>Invariant, in plain words</th><th>Layer</th><th>Today</th></tr></thead>
 <tbody>
-<tr id="inv-I1"><td>I1</td><td>No approval object exists without a receipt that verifies, is bound to the cart, is fresh and is unused.</td><td>L7</td><td><span class="tag built">built</span></td></tr>
+<tr id="inv-I1"><td>I1</td><td>The library's approval type cannot be built without a receipt that verifies, is bound to the cart, is recent and is unused.</td><td>L7</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I2"><td>I2</td><td>Writing a record either succeeds completely or raises. It never half-writes and never returns quietly.</td><td>L2</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I3"><td>I3</td><td>Lines are parsed strictly and must equal their canonical form.</td><td>L9</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I4"><td>I4</td><td>The chain is continuous and starts exactly once.</td><td>L4</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I5"><td>I5</td><td>Heartbeats arrive on time and a stale log fails.</td><td>L5</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never fork, and bound the gate's timestamps.</td><td>L6</td><td><span class="tag planned">M3</span></td></tr>
-<tr id="inv-I7"><td>I7</td><td>Tests judge a run by reading the log, never by trusting what a service replied.</td><td>L8</td><td><span class="tag planned">M4, M5</span></td></tr>
+<tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>L6</td><td><span class="tag planned">M3</span></td></tr>
+<tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>L8</td><td><span class="tag planned">M4, M5</span></td></tr>
 <tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>L1</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L10</td><td><span class="tag planned">next in queue</span></td></tr>
+<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L9</td><td><span class="tag planned">next in queue</span></td></tr>
 <tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>L2</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
-<tr id="inv-I12"><td>I12</td><td>The in-memory test signer refuses to run outside development.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
+<tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I13"><td>I13</td><td>No private key appears in source or in logs, and no signer can export one.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I14"><td>I14</td><td>Rotating the key closes the old one.</td><td>L3, L7</td><td><span class="tag built">built</span></td></tr>
 <tr id="inv-I15"><td>I15</td><td>Every mutation diff still applies to the current code.</td><td>L10</td><td><span class="tag built">built</span></td></tr>
 </tbody>
 </table>
 
-<h3>Who the design is drawn against</h3>
-<table>
-<thead><tr><th>ID</th><th>Attacker</th><th>What this project delivers against them</th></tr></thead>
-<tbody>
-<tr id="atk-A1"><td>A1</td><td>The author of a document or prompt, who can make the agent request anything.</td><td>Nothing directly from the log: the request and the decision are on record and can be traced. Refusing the bad request is the job of the gate and its oracle, which this project specifies and does not yet build beyond a stub.</td></tr>
-<tr id="atk-A2"><td>A2</td><td>A compromised consumer.</td><td>It cannot forge an approval, reuse one, or move one to another cart. What it does is in its own action log.</td></tr>
-<tr id="atk-A3"><td>A3</td><td>A compromised gate, which can sign anything from now on.</td><td>It cannot rewrite history from before the last anchor. Approvals it hides are found by reconciliation.</td></tr>
-<tr id="atk-A4"><td>A4</td><td>An insider who can write to the log files.</td><td>Edits and deletions are found by the chain, the anchors and reconciliation.</td></tr>
-<tr id="atk-A5"><td>A5</td><td>A developer who relaxes a rule.</td><td>A separate verifier, mutation diffs in CI, and the strict round-trip.</td></tr>
-<tr id="atk-A6"><td>A6</td><td>A tampered dependency or image.</td><td>Pinned versions, and vectors from an independent implementation.</td></tr>
-</tbody>
-</table>
-
-<h2 id="status">9. What exists today</h2>
-<table>
-<thead><tr><th>Milestone</th><th>What it holds</th><th>State</th></tr></thead>
-<tbody>
-<tr><td>M0</td><td>The contract: spec, schema, test vectors from the Go tool, CI.</td><td><span class="tag built">done</span></td></tr>
-<tr><td>M1</td><td>A working skeleton: records, signing, the log, receipts, consumer rules 1 to 7, verifier checks 1 to 5, stub gate and consumer, a five-scene demo.</td><td><span class="tag built">done</span></td></tr>
-<tr><td>M2</td><td>Verifier checks 6, 7 and 9, heartbeats, key rotation and log files are merged. The boot self-check, a benchmark and a restart test remain.</td><td><span class="tag partly">in progress</span></td></tr>
-<tr><td>M3</td><td>Anchors, and a signer whose key never leaves a vault.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M4</td><td>The reconciler and the consumer's action log.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M5</td><td>The test kit: load, scheduled faults, and the full demo.</td><td><span class="tag planned">planned</span></td></tr>
-<tr><td>M6</td><td>A second gate stub in Go, and a release.</td><td><span class="tag planned">planned</span></td></tr>
-</tbody>
-</table>
-<h3>See it run</h3>
-<p>With Docker installed, <code>make scenes</code> plays five scenes and checks each outcome it prints:</p>
-<ol>
-<li>A cart the oracle agrees with is approved and acted on.</li>
-<li>The same account with another amount is rejected.</li>
-<li>The first receipt is refused when it comes back, and refused again with a different cart.</li>
-<li>One changed byte in the log fails the verifier.</li>
-<li>With the oracle gone, every cart is rejected.</li>
-</ol>
-<p>The agent in the demo is a shell loop. The containers in it show which part can reach which; they are not a security boundary.</p>
-<h3>Where to read next</h3>
-<p><code>README.md</code> for the limits, <code>SPEC.md</code> for the contract (start with &sect;0 to &sect;2, then &sect;6 and &sect;10), <code>PLAN.md</code> for the order of work, and <code>TASKS.md</code> for the queue.</p>
-
-<h2 id="words">10. Words</h2>
+<h2 id="words">11. Glossary</h2>
 <table>
 <tbody>
-<tr><td>Gate</td><td>The one component allowed to write a given log and issue receipts for it.</td></tr>
+<tr><td>Gate</td><td>The component that decides. It is the only one allowed to write a given log and issue receipts for it.</td></tr>
 <tr><td>Oracle</td><td>The trusted source the gate compares a request with.</td></tr>
 <tr><td>Record</td><td>One line of the log.</td></tr>
-<tr><td>Receipt</td><td>The bytes of one record, returned to the caller. It proves the gate signed it.</td></tr>
+<tr><td>Receipt</td><td>The bytes of one record, returned to whoever asked the gate. It proves the gate signed it.</td></tr>
 <tr><td>Consumer</td><td>Anything that acts on a receipt. It verifies; it never issues.</td></tr>
-<tr><td>Candidate</td><td>A request after strict parsing into a typed value. Hashes are taken from candidates, never from raw input.</td></tr>
-<tr><td>Verifier</td><td>A program holding public keys only that checks a log.</td></tr>
-<tr><td>Reconciler</td><td>The part of the verifier that compares consumer action logs with the gate's log.</td></tr>
+<tr><td>Verifier</td><td>A program holding public keys only that checks a log. Reconciliation is one of its checks.</td></tr>
+<tr><td>Reconciliation</td><td>Comparing consumer action logs with the gate's log.</td></tr>
 <tr><td>Anchor</td><td>The hash of the newest line, copied to a store that can only be added to.</td></tr>
 <tr><td>Keyring</td><td>The public keys the verifier and consumers trust, each with the range of sequence numbers it is valid for.</td></tr>
-<tr><td>Canonical form</td><td>The one exact byte sequence for a given record (JSON Canonicalization Scheme, RFC 8785).</td></tr>
+<tr><td>Canonical form</td><td>The single byte sequence a record's field values serialize to, by the JSON Canonicalization Scheme (RFC 8785).</td></tr>
 <tr><td>Mutation diff</td><td>A patch that removes a safety mechanism, kept to prove the tests notice.</td></tr>
+<tr><td>Test vector</td><td>A sample log line with its known right answer.</td></tr>
 </tbody>
 </table>
 
 <footer>
-<p>This page is checked by <code>tools/tests/test_how_it_works.py</code>: it must name every verifier check, consumer rule, invariant and attacker that <code>SPEC.md</code> lists, and it must load nothing from a network. The test guards the identifiers. The wording is kept right by people.</p>
+<p><code>tools/tests/test_how_it_works.py</code> requires this page to name every verifier check, consumer rule, invariant and attacker that <code>SPEC.md</code> lists. It checks identifiers only, not wording.</p>
 </footer>
 </main>
 
@@ -627,6 +639,9 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
     a.addEventListener("click", function () { selected = a; draw(); });
   });
   boxes.forEach(function (b) { b.addEventListener("change", draw); });
+  document.getElementById("openall").addEventListener("click", function () {
+    document.querySelectorAll("#layers details").forEach(function (d) { d.open = true; });
+  });
   document.getElementById("reset").addEventListener("click", function () {
     boxes.forEach(function (b) { b.checked = true; });
     draw();

@@ -1,13 +1,13 @@
 diff --git a/docs/how-it-works.html b/docs/how-it-works.html
-index 4411aac..4e3d2ac 100644
+index 1fc70dd..c99e7e2 100644
 --- a/docs/how-it-works.html
 +++ b/docs/how-it-works.html
-@@ -479,7 +479,7 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
- <tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never fork, and bound the gate's timestamps.</td><td>L6</td><td><span class="tag planned">M3</span></td></tr>
- <tr id="inv-I7"><td>I7</td><td>Tests judge a run by reading the log, never by trusting what a service replied.</td><td>L8</td><td><span class="tag planned">M4, M5</span></td></tr>
+@@ -530,7 +530,7 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
+ <tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>L6</td><td><span class="tag planned">M3</span></td></tr>
+ <tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>L8</td><td><span class="tag planned">M4, M5</span></td></tr>
  <tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>L1</td><td><span class="tag built">built</span></td></tr>
--<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L10</td><td><span class="tag planned">next in queue</span></td></tr>
-+<tr><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L10</td><td><span class="tag planned">next in queue</span></td></tr>
+-<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L9</td><td><span class="tag planned">next in queue</span></td></tr>
++<tr><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>L9</td><td><span class="tag planned">next in queue</span></td></tr>
  <tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>L2</td><td><span class="tag built">built</span></td></tr>
  <tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
- <tr id="inv-I12"><td>I12</td><td>The in-memory test signer refuses to run outside development.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
+ <tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>L3</td><td><span class="tag built">built</span></td></tr>
