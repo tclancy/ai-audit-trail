@@ -1,0 +1,13 @@
+diff --git a/docs/how-it-works.html b/docs/how-it-works.html
+index 4411aac..728e453 100644
+--- a/docs/how-it-works.html
++++ b/docs/how-it-works.html
+@@ -157,7 +157,7 @@ footer { margin-top: 60px; color: var(--ink-dim); font-size: 13.5px; font-family
+ <li><a href="#rules">What a consumer must check</a></li>
+ <li><a href="#proof">How the code is held to the spec</a></li>
+ <li><a href="#status">What exists today</a></li>
+-<li><a href="#words">Words</a></li>
++<li><a href="words.html">Words</a></li>
+ </ol>
+ </nav>
+ 
