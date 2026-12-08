@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..766704b 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -392,7 +392,7 @@ class Log:
+         file is only ever created under that lock. Compares names. Does not open any file.
+         """
+         files = _log_files(self._dir, self._log_id)
+-        if not files or files[-1][1].name != self._path.name:
++        if not files:
+             raise LogUnavailable("this writer's file is not the log's newest file")
+         return files[-1][0]
+ 

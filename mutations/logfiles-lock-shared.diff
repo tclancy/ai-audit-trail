@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..e8b64c6 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -352,7 +352,7 @@ class Log:
+             except OSError as e:
+                 raise LogUnavailable(f"cannot open the log: {e}") from e
+             try:
+-                fcntl.flock(fd, fcntl.LOCK_EX)
++                fcntl.flock(fd, fcntl.LOCK_SH)
+                 first_seq = self._require_newest_file()
+                 head = self._require_disk_head_matches(fd)
+                 kid = _kid_of(self._signer)

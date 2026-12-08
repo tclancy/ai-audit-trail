@@ -139,7 +139,7 @@ The file is read strictly. Every byte is printable ASCII (`0x20` to `0x7E`) or t
 
 ### 3.6 Log files and rotation
 
-JSON Lines, UTF-8 (ASCII in practice), `\n` terminated. Files are named `<log_id>.<first_seq:016d>.jsonl`. Rotation is performed **only** by `Log` (never by external logrotate): it writes a `rotation`-free boundary (no special record; `seq` simply continues), fsyncs the old file, creates the new file, fsyncs the directory. The verifier accepts an ordered list of files and requires `seq` continuity across them.
+JSON Lines, UTF-8 (ASCII in practice), `\n` terminated. Files are named `<log_id>.<first_seq:016d>.jsonl`. Rotation is performed **only** by `Log` (never by external logrotate): it writes a `rotation`-free boundary (no special record; `seq` simply continues), fsyncs the old file, creates the new file, fsyncs the directory. `Log` starts the next file by count: a file holds `records_per_file` records (§4), and the record after that is the first line of a new file named for its own `seq` (issue #79). The new file is created with that line in it. `Log` writes to the file with the greatest `first_seq` and to no other, and goes on there whether or not the earlier files are still in the directory. A file for `log_id` whose name is not of the form above stops the log. The verifier accepts an ordered list of files and requires `seq` continuity across them.
 
 **Genesis** is `seq == 0` with zero-hash `prev`, exactly once per `log_id`. A zero-hash `prev` at any other `seq` is a failure. A verification set that does not begin at `seq == 0` is reported `prefix_unverified` and exits 4, never 0.
 
@@ -193,7 +193,8 @@ class S3ObjectLockSink(AnchorSink)  # works against MinIO (compose) and AWS S3; 
 
 class Log:
     def __init__(self, dir, log_id, signer, anchor, keyring_path, reasons,
-                 heartbeat_s=60, anchor_every=1000, anchor_max_s=900): ...
+                 heartbeat_s=60, anchor_every=1000, anchor_max_s=900,
+                 records_per_file=1_000_000): ...
     def record(self, fields: DecisionFields) -> Receipt   # the only write path for decisions
     def heartbeat(self) -> Receipt
     def anchor(self) -> Receipt
@@ -229,7 +230,7 @@ Behavioral rules (each pinned in §7):
 - Boot: `Log.__init__` discards a trailing line that lacks `\n` **and** fails strict parse, then verifies the last `N` lines (chain + signatures + schema, via the published `audittrail-verify` package at a pinned version, never a vendored copy), then writes a `boot` record (`R_BOOT_TRUNCATED` with the byte count if anything was discarded). It does not read the sink; fork detection is the external verifier's job.
 - `Log.heartbeat` writes one `heartbeat` record whenever it is called and raises `LogUnavailable` on any failure, as `Log.record` does. It does not decide when one is due and starts no thread: the gate's request-serving loop calls it once `heartbeat_s` has passed since the last `heartbeat` or `boot` record. The count it writes in `since_hb` is kept in memory, starts at 0 when the `Log` is opened, and moves only when a line is written; nothing is read back from disk to make it, so decisions written before a restart are never in it (issue #49).
 - `anchor_every` counts `decision` records only.
-- Rotation per §3.6; `fsync(dir)` after creating a file.
+- Rotation per §3.6; `fsync(dir)` after creating a file. Holding the file lock, `Log` lists the directory and raises `LogUnavailable` unless the file it holds is the log's newest: a later file means another writer went on. `records_per_file` is not in the boot configuration line (§3.4) and may differ from one opening to the next. A newest file left empty or torn by a crash between its creation and its first line is refused, as above, until an operator removes it (issue #79).
 - No function produces a `Receipt` from arbitrary bytes. Deserialization yields `Record`. Consumers use `Approved.from_wire`, which enforces §6.
 - `Receipt`, `Approved`, `Record` raise in `__init_subclass__` and are unpicklable. These are process hygiene, not wire properties, and are listed as tests, not as invariants.
 
@@ -431,6 +432,10 @@ Three decisions by a human, built together. Issue #73: check 7 said `heartbeat_s
 ## 14l. Key rotation: no grace for a retired key (2026-12-07)
 
 §6 rule 2 let a consumer accept a retired key for `grace_s` seconds after the `ts` of the record at its `valid_to_seq`. A consumer holds one receipt and a keyring, and the keyring (§3.8) gives a retired key a `seq` and no time, so the rule could not be applied. Issue #77 put three options and a human chose the first there on 2026-12-07: there is no grace. A consumer refuses every receipt signed by a key its keyring retires; a receipt in flight when the keyring changes is refused and has to be asked for again, and a key stops being accepted as soon as the consumer's keyring says it is retired. The alternatives were a `valid_to_ts` in the keyring, which changes the keyring format, and handing the consumer the rotation record, which nothing carries to it. §6 rule 2 and the I14 row of §7 say so now. The library gains `Log.rotate_key` (§4). With it, proposed to a human in chat the same day and built on the answer to go on, a `Log` refuses to write unless its signer's `kid` is the log's current one: the head record's, or the one a head `rotation` record names. `rotate_key` does not write the keyring; §3.8 keeps that file out of the gate's reach, and the windows are an operator's to set. No vector changes. The wire-format version `v` stays 1.
+
+## 14m. When `Log` starts the next file (2026-12-08)
+
+§3.6 said how `Log` starts a file and nothing said when; §4 gave it no parameter and no method for it. Issue #79 put three options and a human chose the first there on 2026-12-08: a record count given to the constructor, `records_per_file`, default 1,000,000. The count is the head's `seq` less the `first_seq` in the file's name, plus one, so nothing is kept in memory for it. The alternatives were a byte count, which leaves files of uneven record counts, and a method the gate calls, which has no record to write and so must leave an empty file or keep a flag a restart loses. Three more answers were given on the same issue. The value is not in the boot configuration line. `Log` opens on its newest file when earlier files have been moved away, and the verifier reports such a set as `prefix_unverified`. A newest file left empty or torn by a crash stays refused and is an operator's to remove. No vector changes. The wire-format version `v` stays 1.
 
 ## 15. Sources
 

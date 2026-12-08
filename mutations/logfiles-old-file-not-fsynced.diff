@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..e4536b5 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -628,7 +628,6 @@ def _start_next_file(old_fd: int, path: Path, line: bytes) -> None:
+     `LogUnavailable` when the new file cannot be created, written or its directory fsynced.
+     Writes no record of its own to either file and does not close `old_fd`.
+     """
+-    os.fsync(old_fd)
+     _create_with_line(path, line)
+ 
+ 

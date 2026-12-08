@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..dd5d993 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -610,7 +610,7 @@ def _log_files(directory: Path, log_id: str) -> list[tuple[int, Path]]:
+     require the numbers to start at 0 or to agree with what the files hold.
+     """
+     try:
+-        names = os.listdir(directory)
++        names = [p.name for p in directory.glob("*")]
+     except (OSError, ValueError) as e:
+         raise LogUnavailable(f"cannot read the log directory: {e}") from e
+     start, end = f"{log_id}.", ".jsonl"

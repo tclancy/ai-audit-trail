@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..47dafaa 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -572,7 +572,6 @@ def _check_cadence(
+         ("heartbeat_s", heartbeat_s),
+         ("anchor_every", anchor_every),
+         ("anchor_max_s", anchor_max_s),
+-        ("records_per_file", records_per_file),
+     ):
+         if type(value) is not int or not 0 < value < 2**53:
+             raise SchemaError(f"{name}: not a positive integer below 2^53")

@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index e8f5ac6..3be5f92 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -392,6 +392,7 @@ class Log:
+             _write_line(fd, line)
+             return self._path
+         path = self._dir / _file_name(self._log_id, head.seq + 1)
++        self._path = path
+         _start_next_file(fd, path, line)
+         return path
+ 

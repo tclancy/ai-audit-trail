@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 8181597..24c7fee 100644
+index e8f5ac6..84ea0f9 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -347,7 +347,7 @@ class Log:
+@@ -357,7 +357,7 @@ class Log:
                  head = self._require_disk_head_matches(fd)
                  kid = _kid_of(self._signer)
                  _require_current_key(head, kid)

@@ -636,27 +636,6 @@ def test_receipt_is_final_and_not_copyable_by_protocol(
 # --- mechanisms the review found unpinned ------------------------------------
 
 
-def test_a_directory_with_a_rotated_second_file_is_refused(
-    tmp_path: Path, signer: SoftwareSigner
-) -> None:
-    """The two-file vector: with both files, or only the later one, init raises, writes nothing."""
-    src = SPEC / "vectors" / "positive" / "rotation-two-files"
-    both = tmp_path / "both"
-    both.mkdir()
-    for f in src.glob("*.jsonl"):
-        shutil.copy(f, both / f.name)
-    before = {f.name: f.read_bytes() for f in both.glob("*.jsonl")}
-    with pytest.raises(LogUnavailable):
-        open_log(both, signer)
-    assert {f.name: f.read_bytes() for f in both.glob("*.jsonl")} == before
-    later_only = tmp_path / "later"
-    later_only.mkdir()
-    shutil.copy(src / "test.0000000000000003.jsonl", later_only)
-    with pytest.raises(LogUnavailable):
-        open_log(later_only, signer)
-    assert sorted(f.name for f in later_only.glob("*.jsonl")) == ["test.0000000000000003.jsonl"]
-
-
 class FailingSigner:
     """A Signer whose key refuses; the Log must turn that into LogUnavailable."""
 
@@ -711,10 +690,14 @@ def test_genesis_fsyncs_the_file_and_the_directory_and_record_fsyncs_the_file(
     assert synced == [False]
 
 
+@pytest.mark.parametrize("held", ["LOCK_EX", "LOCK_SH"])
 def test_record_waits_for_a_lock_held_by_another_process(
-    tmp_path: Path, signer: SoftwareSigner
+    tmp_path: Path, signer: SoftwareSigner, held: str
 ) -> None:
-    """With another process holding LOCK_EX on the file, record() blocks until it is released."""
+    """With another process holding a lock on the file, record() blocks until it is released.
+
+    A shared lock blocks it too: the writer's own lock is exclusive, which is what lets the
+    holder of it be the only one to start the next file."""
     log = open_log(tmp_path, signer)
     path = tmp_path / "test.0000000000000000.jsonl"
     holder = subprocess.Popen(  # noqa: S603 - fixed argv, our own interpreter
@@ -723,7 +706,7 @@ def test_record_waits_for_a_lock_held_by_another_process(
             "-c",
             "import fcntl, sys\n"
             f"fd = open({str(path)!r}, 'rb')\n"
-            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            f"fcntl.flock(fd, fcntl.{held})\n"
             "print('locked', flush=True)\n"
             "sys.stdin.readline()\n",
         ],
@@ -757,10 +740,12 @@ def test_record_waits_for_a_lock_held_by_another_process(
 def test_genesis_create_is_exclusive(
     tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """If the file appears between the existence check and the create, the create refuses."""
+    """If the file appears between the directory listing and the create, the create refuses."""
+    import audittrail.log as log_module
+
     open_log(tmp_path, signer)
     before = lines_of(tmp_path)
-    monkeypatch.setattr(Path, "exists", lambda self: False)
+    monkeypatch.setattr(log_module, "_log_files", lambda directory, log_id: [])
     with pytest.raises(LogUnavailable):
         open_log(tmp_path, signer)
     assert lines_of(tmp_path) == before
@@ -1108,31 +1093,85 @@ def test_an_unsearchable_directory_is_log_unavailable(
 def test_a_directory_path_with_a_nul_is_log_unavailable(
     tmp_path: Path, signer: SoftwareSigner
 ) -> None:
-    """A path `os.open` refuses with ValueError is LogUnavailable, and nothing is created."""
+    """A path `os.listdir` refuses with ValueError is LogUnavailable, and nothing is created."""
     with pytest.raises(LogUnavailable):
         open_log(tmp_path / "a\0b", signer)
     assert not list(tmp_path.iterdir())
 
 
-def test_a_glob_that_refuses_the_directory_is_log_unavailable(
+def test_a_create_that_refuses_the_path_is_log_unavailable(
     tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Path.glob` raising ValueError is LogUnavailable from `__init__`, and nothing is created.
+    """`os.open` raising ValueError at the create is LogUnavailable, at genesis and at the
+    next file, and nothing is created.
 
-    Planted rather than driven by a real NUL: on 3.12 `glob` swallows the NUL and `os.open`
-    refuses it, on 3.13 `glob` itself raises. The plant pins the `glob` case on both.
+    Planted: the listing meets a NUL in the directory's path first, so no real path reaches
+    the create with one.
     """
-    planted = ValueError("scandir: embedded null character in path")
+    planted = ValueError("open: embedded null character in path")
+    real_open = os.open
 
-    def refuse(self: Path, pattern: str, **kwargs: object) -> typing.Iterator[Path]:
-        """Refuse the directory the way 3.13's glob does for a NUL."""
+    def refuse_creates(path: typing.Any, flags: int, mode: int = 0o777) -> int:
+        """Refuse a create the way `os.open` does for a NUL; open anything else."""
+        if flags & os.O_CREAT:
+            raise planted
+        return real_open(path, flags, mode)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", refuse_creates)
+        with pytest.raises(LogUnavailable) as caught:
+            open_log(tmp_path, signer)
+    assert planted in causes_of(caught.value)
+    assert not list(tmp_path.iterdir())
+    log = open_log_with(tmp_path, signer, records_per_file=1)
+    before = lines_of(tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", refuse_creates)
+        with pytest.raises(LogUnavailable) as caught:
+            log.record(approve())
+    assert planted in causes_of(caught.value)
+    assert lines_of(tmp_path) == before
+
+
+def test_a_listing_that_refuses_the_path_is_log_unavailable(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`os.listdir` raising ValueError is LogUnavailable from `__init__`, and nothing is created.
+
+    Planted, so that the listing is the call that refuses and not a later `os.open`.
+    """
+    planted = ValueError("listdir: embedded null character in path")
+
+    def refuse(path: object) -> list[str]:
+        """Refuse the directory the way `os.listdir` does for a NUL."""
         raise planted
 
-    monkeypatch.setattr(Path, "glob", refuse)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "listdir", refuse)
+        with pytest.raises(LogUnavailable) as caught:
+            open_log(tmp_path, signer)
+    assert planted in causes_of(caught.value)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_directory_fsync_that_fails_at_genesis_is_log_unavailable(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first file is written and its directory cannot be fsynced: `__init__` raises
+    LogUnavailable with the OSError as its cause, and not the OSError itself."""
+    real_fsync = os.fsync
+    planted = OSError(5, "fsync EIO")
+
+    def refuse_directories(fd: int) -> None:
+        """Fsync a file; fail on a directory."""
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise planted
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", refuse_directories)
     with pytest.raises(LogUnavailable) as caught:
         open_log(tmp_path, signer)
     assert planted in causes_of(caught.value)
-    assert not list(tmp_path.iterdir())
 
 
 def closing_then_eio(real_close: typing.Callable[[int], None]) -> typing.Callable[[int], None]:
@@ -1173,7 +1212,7 @@ def test_a_failing_close_is_log_unavailable_at_record(
 # --- guards the suite did not reach before the test audit ---------------------------
 
 
-CADENCE_NAMES = ["heartbeat_s", "anchor_every", "anchor_max_s"]
+CADENCE_NAMES = ["heartbeat_s", "anchor_every", "anchor_max_s", "records_per_file"]
 
 
 def open_log_with(log_dir: Path, signer: SoftwareSigner, **cadence: object) -> Log:
@@ -2051,3 +2090,658 @@ def test_a_rotation_whose_fsync_raises_is_on_disk_and_this_writer_stops(
         open_log(tmp_path, signer)
     assert lines_of(tmp_path) == before
     assert open_log(tmp_path, next_signer).record(approve()).entry.kid == "gate-test-2"
+
+
+# --- log files (SPEC §3.6) -------------------------------------------------------
+
+TWO_FILES_VECTOR = SPEC / "vectors" / "positive" / "rotation-two-files"
+"""The rotation vector's four records in two files: seq 0..2, then seq 3."""
+
+FIRST_FILE = "test.0000000000000000.jsonl"
+FOURTH_SEQ_FILE = "test.0000000000000003.jsonl"
+
+
+def files_of(log_dir: Path) -> dict[str, bytes]:
+    """The bytes of every entry in the directory, by name."""
+    return {f.name: f.read_bytes() for f in log_dir.iterdir()}
+
+
+def three_to_a_file(log_dir: Path, signer: SoftwareSigner) -> Log:
+    """A Log that holds three records in each file, with its first file full: a boot and
+    two decisions."""
+    log = open_log_with(log_dir, signer, records_per_file=3)
+    log.record(approve())
+    log.record(approve())
+    return log
+
+
+def test_the_record_after_a_full_file_is_the_first_line_of_the_next_file(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Three records to a file: the third stays in the first file, and the fourth opens a file
+    named for its own `seq`. `seq` and `prev` go on across the two as if they were one."""
+    log = three_to_a_file(tmp_path, signer)
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE]
+    first = files_of(tmp_path)[FIRST_FILE]
+    assert first.count(b"\n") == 3
+    receipt = log.record(approve())
+    files = files_of(tmp_path)
+    assert sorted(files) == [FIRST_FILE, FOURTH_SEQ_FILE]
+    assert files[FIRST_FILE] == first
+    assert files[FOURTH_SEQ_FILE] == receipt.line + b"\n"
+    third_line = first.removesuffix(b"\n").split(b"\n")[-1]
+    assert receipt.entry.seq == 3
+    assert receipt.entry.prev == "sha256:" + hashlib.sha256(third_line).hexdigest()
+    assert_signed(receipt.entry)
+    assert stat.S_IMODE((tmp_path / FOURTH_SEQ_FILE).stat().st_mode) == 0o600
+
+
+def test_every_file_but_the_newest_holds_the_number_of_records_it_was_given(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Ten records at three to a file are four files, named for seq 0, 3, 6 and 9."""
+    log = three_to_a_file(tmp_path, signer)
+    for _ in range(7):
+        log.record(approve())
+    counts = {name: data.count(b"\n") for name, data in files_of(tmp_path).items()}
+    assert counts == {
+        "test.0000000000000000.jsonl": 3,
+        "test.0000000000000003.jsonl": 3,
+        "test.0000000000000006.jsonl": 3,
+        "test.0000000000000009.jsonl": 1,
+    }
+    assert [r.seq for r in records_of(tmp_path)] == list(range(10))
+
+
+def test_one_record_to_a_file_puts_every_record_in_its_own_file(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The smallest value: the boot, a decision and a heartbeat are three files of one line."""
+    log = open_log_with(tmp_path, signer, records_per_file=1)
+    log.record(approve())
+    log.heartbeat()
+    counts = {name: data.count(b"\n") for name, data in files_of(tmp_path).items()}
+    assert counts == {
+        "test.0000000000000000.jsonl": 1,
+        "test.0000000000000001.jsonl": 1,
+        "test.0000000000000002.jsonl": 1,
+    }
+    assert [r.type for r in records_of(tmp_path)] == ["boot", "decision", "heartbeat"]
+
+
+def test_a_log_left_at_its_default_keeps_one_file(tmp_path: Path, signer: SoftwareSigner) -> None:
+    """With no `records_per_file` given, twenty records are one file."""
+    log = open_log(tmp_path, signer)
+    for _ in range(19):
+        log.record(approve())
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE]
+
+
+def test_a_log_split_after_a_key_rotation_matches_the_two_file_vector(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The vector's own sequence at three records to a file: the same file names, the same
+    number of lines in each, and every field the writer does not draw per line equal."""
+    log = open_log_with(tmp_path, signer, records_per_file=3)
+    log.record(approve())
+    log.rotate_key(next_signer)
+    log.record(approve())
+    vector = {f.name: f.read_bytes() for f in TWO_FILES_VECTOR.glob("*.jsonl")}
+    written = files_of(tmp_path)
+    assert sorted(written) == sorted(vector) == [FIRST_FILE, FOURTH_SEQ_FILE]
+    for name, data in vector.items():
+        ours = [Record.from_line(line) for line in written[name].splitlines()]
+        theirs = [Record.from_line(line) for line in data.splitlines()]
+        assert len(ours) == len(theirs), name
+        for our, their in zip(ours, theirs, strict=True):
+            got, wanted = dataclasses.asdict(our), dataclasses.asdict(their)
+            for field in set(wanted) - SET_PER_WRITE:
+                assert got[field] == wanted[field], (name, their.seq, field)
+            assert our.seq == their.seq
+
+
+def test_the_verifier_accepts_a_log_this_library_split_across_files(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """The split log passes every check the verifier has, under the two-file vector's keyring.
+    Given the second file alone, the same verifier says the prefix is unverified."""
+    from audittrail_verify.bootconfig import load_boot_config
+    from audittrail_verify.checks import verify
+    from audittrail_verify.keyring import load_keyring
+    from audittrail_verify.reasons import load_reasons
+
+    log = open_log_with(tmp_path, signer, records_per_file=3)
+    log.record(approve())
+    log.rotate_key(next_signer)
+    log.record(approve())
+    files = sorted(tmp_path.glob("*.jsonl"))
+    assert [f.name for f in files] == [FIRST_FILE, FOURTH_SEQ_FILE]
+
+    def report(given: list[Path]) -> dict[str, typing.Any]:
+        """The verifier's report on the files given."""
+        return verify(
+            given,
+            load_keyring(TWO_FILES_VECTOR / "keyring.json"),
+            load_reasons(REASONS),
+            load_boot_config(SPEC / "vectors" / "boot-config.txt"),
+            datetime.fromisoformat(records_of(tmp_path)[-1].ts),
+        )
+
+    whole = report(files)
+    assert whole["failures"] == []
+    assert {3, 4, 5} <= set(whole["checks_run"])
+    assert whole["prefix_unverified"] is False
+    assert report(files[1:])["prefix_unverified"] is True
+
+
+def test_starting_the_next_file_fsyncs_the_old_file_the_new_file_and_the_directory(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC §3.6, in its order: the old file, then the new file with its line, then the
+    directory. The new file is created exclusively."""
+    log = three_to_a_file(tmp_path, signer)
+    synced: list[str] = []
+    opened: list[tuple[str, int]] = []
+    fds: list[int] = []
+    closed: list[int] = []
+    real_fsync, real_open, real_close = os.fsync, os.open, os.close
+
+    def fsync_spy(fd: int) -> None:
+        """Record what the fd is by what the directory holds at that moment, then fsync."""
+        status = os.fstat(fd)
+        if stat.S_ISDIR(status.st_mode):
+            synced.append("directory")
+        elif status.st_ino == (tmp_path / FIRST_FILE).stat().st_ino:
+            synced.append("old file")
+        else:
+            assert status.st_ino == (tmp_path / FOURTH_SEQ_FILE).stat().st_ino
+            synced.append(f"new file of {status.st_size} bytes")
+        real_fsync(fd)
+
+    def open_spy(path: typing.Any, flags: int, mode: int = 0o777) -> int:
+        """Record the name and flags, then open."""
+        opened.append((Path(path).name, flags))
+        fds.append(real_open(path, flags, mode))
+        return fds[-1]
+
+    def close_spy(fd: int) -> None:
+        """Record the descriptor, then close it."""
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync_spy)
+    monkeypatch.setattr(os, "open", open_spy)
+    monkeypatch.setattr(os, "close", close_spy)
+    receipt = log.record(approve())
+    assert synced == ["old file", f"new file of {len(receipt.line) + 1} bytes", "directory"]
+    assert [name for name, _ in opened] == [FIRST_FILE, FOURTH_SEQ_FILE, tmp_path.name]
+    assert sorted(closed) == sorted(fds)
+    assert (FOURTH_SEQ_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL) in opened
+
+
+@pytest.mark.parametrize("kind", ["decision", "heartbeat", "rotation", "boot"])
+def test_a_record_of_any_type_can_be_the_first_line_of_a_file(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, kind: str
+) -> None:
+    """No special record marks the boundary: whichever record comes next opens the file. A
+    heartbeat there still carries the two decisions the first file holds."""
+    log = three_to_a_file(tmp_path, signer)
+    if kind == "decision":
+        log.record(approve())
+    if kind == "heartbeat":
+        assert log.heartbeat().entry.since_hb == 2
+    if kind == "rotation":
+        log.rotate_key(next_signer)
+    if kind == "boot":
+        open_log_with(tmp_path, signer, records_per_file=3)
+    [line] = files_of(tmp_path)[FOURTH_SEQ_FILE].splitlines()
+    record = Record.from_line(line)
+    assert (record.type, record.seq) == (kind, 3)
+    assert len(lines_of(tmp_path)) == 4
+
+
+def test_the_writer_goes_on_in_the_new_file(tmp_path: Path, signer: SoftwareSigner) -> None:
+    """After the record that opened the second file, the next two join it there, and the
+    one after them opens a third."""
+    log = three_to_a_file(tmp_path, signer)
+    for _ in range(3):
+        log.record(approve())
+    assert files_of(tmp_path)[FOURTH_SEQ_FILE].count(b"\n") == 3
+    assert files_of(tmp_path)[FIRST_FILE].count(b"\n") == 3
+    log.record(approve())
+    assert sorted(files_of(tmp_path)) == [
+        FIRST_FILE,
+        FOURTH_SEQ_FILE,
+        "test.0000000000000006.jsonl",
+    ]
+
+
+# --- opening a log that has more than its first file -------------------------------
+
+
+def copy_two_files_vector(log_dir: Path) -> None:
+    """Put the two-file vector's log files, and nothing else of it, in `log_dir`."""
+    for f in TWO_FILES_VECTOR.glob("*.jsonl"):
+        shutil.copy(f, log_dir / f.name)
+
+
+@pytest.mark.parametrize("kept", [[FIRST_FILE, FOURTH_SEQ_FILE], [FOURTH_SEQ_FILE]])
+def test_a_log_reopens_on_its_newest_file(
+    tmp_path: Path, next_signer: SoftwareSigner, kept: list[str]
+) -> None:
+    """The committed two-file vector, whole and with its first file moved away: the boot
+    record is `seq` 4, chained to the vector's last line, appended to the newest file. No
+    other file changes and none is created."""
+    for name in kept:
+        shutil.copy(TWO_FILES_VECTOR / name, tmp_path / name)
+    before = files_of(tmp_path)
+    log = open_log(tmp_path, next_signer)
+    after = files_of(tmp_path)
+    assert sorted(after) == kept
+    last_line = before[FOURTH_SEQ_FILE].removesuffix(b"\n")
+    last_hash = "sha256:" + hashlib.sha256(last_line).hexdigest()
+    added = after[FOURTH_SEQ_FILE].removeprefix(before[FOURTH_SEQ_FILE])
+    boot = Record.from_line(added.removesuffix(b"\n"))
+    assert (boot.type, boot.seq, boot.prev, boot.cart_hash) == ("boot", 4, last_hash, last_hash)
+    assert after.get(FIRST_FILE) == before.get(FIRST_FILE)
+    assert log.record(approve()).entry.seq == 5
+    assert sorted(files_of(tmp_path)) == kept
+
+
+def test_the_newest_file_is_the_one_with_the_greatest_seq_in_its_name(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Three files: a reopened log writes to the third, not the first or the second."""
+    log = three_to_a_file(tmp_path, signer)
+    for _ in range(4):
+        log.record(approve())
+    before = files_of(tmp_path)
+    assert sorted(before) == [FIRST_FILE, FOURTH_SEQ_FILE, "test.0000000000000006.jsonl"]
+    open_log_with(tmp_path, signer, records_per_file=3)
+    after = files_of(tmp_path)
+    assert after[FIRST_FILE] == before[FIRST_FILE]
+    assert after[FOURTH_SEQ_FILE] == before[FOURTH_SEQ_FILE]
+    assert after["test.0000000000000006.jsonl"].count(b"\n") == 2
+    assert Record.from_line(lines_of(tmp_path)[-1]).seq == 7
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_the_order_the_directory_lists_its_files_in_does_not_matter(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """A directory may list its entries in any order. Listed oldest first or newest first,
+    the open writer and a new one both go on in the file with the greatest number."""
+    log = three_to_a_file(tmp_path, signer)
+    for _ in range(4):
+        log.record(approve())
+    real_listdir = os.listdir
+
+    def ordered(path: typing.Any) -> list[str]:
+        """The real listing, put in the order this case asks for."""
+        return sorted(real_listdir(path), reverse=newest_first)
+
+    monkeypatch.setattr(os, "listdir", ordered)
+    assert log.record(approve()).entry.seq == 7
+    open_log_with(tmp_path, signer, records_per_file=3)
+    counts = {name: data.count(b"\n") for name, data in files_of(tmp_path).items()}
+    assert counts == {
+        "test.0000000000000000.jsonl": 3,
+        "test.0000000000000003.jsonl": 3,
+        "test.0000000000000006.jsonl": 3,
+    }
+
+
+def test_a_boot_onto_a_full_file_opens_the_next_file(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A log reopened with a smaller number than its newest file holds puts the boot record
+    in a new file, and a log reopened with a greater number goes on in the old one."""
+    log = open_log_with(tmp_path, signer, records_per_file=5)
+    log.record(approve())
+    log.record(approve())
+    open_log_with(tmp_path, signer, records_per_file=4)
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE]
+    open_log_with(tmp_path, signer, records_per_file=2)
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE, "test.0000000000000004.jsonl"]
+    assert [r.type for r in records_of(tmp_path)] == [
+        "boot",
+        "decision",
+        "decision",
+        "boot",
+        "boot",
+    ]
+
+
+def test_files_of_another_log_and_files_that_are_not_log_files_are_left_alone(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A file of log `other`, of log `test-2`, and one that does not end `.jsonl`, each with a
+    greater number in its name: none is read, written or counted."""
+    strangers = {
+        "other.0000000000000009.jsonl": b"not a record\n",
+        "test-2.0000000000000009.jsonl": b"",
+        "test.0000000000000009.jsonl.bak": b"",
+        "test.0000000000000009.json": b"",
+    }
+    for name, data in strangers.items():
+        (tmp_path / name).write_bytes(data)
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    open_log(tmp_path, signer)
+    files = files_of(tmp_path)
+    assert files.pop(FIRST_FILE).count(b"\n") == 3
+    assert files == strangers
+
+
+BAD_NAMES = [
+    "test.3.jsonl",
+    "test.000000000000003.jsonl",
+    "test.00000000000000003.jsonl",
+    "test.000000000000000a.jsonl",
+    "test.+000000000000003.jsonl",
+    "test.0000000000000003.bak.jsonl",
+    "test.0000000000000003..jsonl",
+    "test..jsonl",
+    "test.jsonl",
+    "test.0000000000000003\n.jsonl",
+    "test.\n0000000000000003.jsonl",
+    "test.٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠٣.jsonl",
+]
+"""Names that match `test.*.jsonl` and are not `test.<16 ASCII digits>.jsonl`."""
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_a_file_of_this_log_with_a_malformed_name_stops_the_log(
+    tmp_path: Path, signer: SoftwareSigner, name: str
+) -> None:
+    """Such a file is not skipped: an open log refuses its next write, no log opens on the
+    directory, and an empty directory holding only that file gets no genesis."""
+    log = open_log(tmp_path, signer)
+    stray = (tmp_path / FIRST_FILE).read_bytes()
+    (tmp_path / name).write_bytes(stray)
+    before = files_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="malformed name"):
+        log.record(approve())
+    with pytest.raises(LogUnavailable, match="malformed name"):
+        open_log(tmp_path, signer)
+    assert files_of(tmp_path) == before
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    (alone / name).write_bytes(stray)
+    with pytest.raises(LogUnavailable, match="malformed name"):
+        open_log(alone, signer)
+    assert files_of(alone) == {name: stray}
+
+
+@pytest.mark.parametrize("tail", [b"", b'{"partial":'], ids=["empty", "torn"])
+def test_an_empty_or_torn_newest_file_is_never_written_to(
+    tmp_path: Path, signer: SoftwareSigner, tail: bytes
+) -> None:
+    """SPEC §4: an empty current file with an earlier file beside it is refused, by the open
+    writer and by a new one, and the earlier file is not gone back to."""
+    log = three_to_a_file(tmp_path, signer)
+    (tmp_path / FOURTH_SEQ_FILE).write_bytes(tail)
+    before = files_of(tmp_path)
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    with pytest.raises(LogUnavailable):
+        open_log_with(tmp_path, signer, records_per_file=3)
+    assert files_of(tmp_path) == before
+
+
+def test_a_file_named_for_a_seq_past_its_own_head_is_refused(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A file whose head is `seq` 2, under the name of `seq` 3: a file cannot hold a record
+    numbered below the one it is named for. Named for `seq` 2, where the head is the file's
+    one countable record, the same bytes are taken."""
+    made = tmp_path / "made"
+    made.mkdir()
+    three_to_a_file(made, signer)
+    data = (made / FIRST_FILE).read_bytes()
+    past = tmp_path / "past"
+    past.mkdir()
+    (past / FOURTH_SEQ_FILE).write_bytes(data)
+    with pytest.raises(LogUnavailable, match="named for a seq past its head"):
+        open_log(past, signer)
+    assert files_of(past) == {FOURTH_SEQ_FILE: data}
+    level = tmp_path / "level"
+    level.mkdir()
+    (level / "test.0000000000000002.jsonl").write_bytes(data)
+    open_log(level, signer)
+    assert Record.from_line(lines_of(level)[-1]).seq == 3
+
+
+# --- two writers and the next file ---------------------------------------------------
+
+
+def test_a_writer_whose_file_is_no_longer_the_newest_writes_nothing(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Two writers on a full first file. One opens the second file. The other's head is
+    still the last line of the first file, which has not changed, and it must not add to
+    that file or open the second file again."""
+    stale = three_to_a_file(tmp_path, signer)
+    other = open_log_with(tmp_path, signer, records_per_file=4)
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE]
+    first = files_of(tmp_path)[FIRST_FILE]
+    other.record(approve())
+    before = files_of(tmp_path)
+    assert sorted(before) == [FIRST_FILE, "test.0000000000000004.jsonl"]
+    assert before[FIRST_FILE] == first
+    with pytest.raises(LogUnavailable):
+        stale.record(approve())
+    assert files_of(tmp_path) == before
+
+
+def test_a_writer_whose_own_file_is_unchanged_stops_when_a_later_file_appears(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The head check alone would pass here: the writer's file ends in the line it wrote.
+    A later file of this log beside it means another writer went on, so nothing is added."""
+    log = open_log(tmp_path, signer)
+    log.record(approve())
+    (tmp_path / "test.0000000000000002.jsonl").write_bytes(b"")
+    before = files_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="not the log's newest file"):
+        log.record(approve())
+    assert files_of(tmp_path) == before
+
+
+def test_the_newest_file_is_looked_for_after_the_lock_is_taken(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer opens the next file while this one waits for the lock. This one looks
+    at the directory only once it holds the lock, so it sees that file and writes nothing."""
+    import fcntl
+
+    log = open_log(tmp_path, signer)
+    boot_only = (tmp_path / FIRST_FILE).read_bytes()
+    real_flock = fcntl.flock
+
+    def flock_after_another_writer(fd: int, operation: int) -> None:
+        """Create a later file, as a writer holding the lock would, then take the lock."""
+        (tmp_path / "test.0000000000000001.jsonl").write_bytes(b"")
+        real_flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", flock_after_another_writer)
+    with pytest.raises(LogUnavailable, match="not the log's newest file"):
+        log.record(approve())
+    files = files_of(tmp_path)
+    assert files.pop("test.0000000000000001.jsonl") == b""
+    assert files == {FIRST_FILE: boot_only}
+
+
+# --- a next file that cannot be started ------------------------------------------------
+
+
+def test_a_next_file_that_cannot_be_created_is_log_unavailable_and_the_log_goes_on_later(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A directory that takes no new file: the record that would open one is refused and
+    nothing is written. Once the directory takes files again, the same writer opens it."""
+    if os.geteuid() == 0:
+        pytest.fail("this test needs a non-root user; root ignores directory modes")
+    log = three_to_a_file(tmp_path, signer)
+    before = files_of(tmp_path)
+    tmp_path.chmod(0o500)
+    try:
+        with pytest.raises(LogUnavailable) as caught:
+            log.record(approve())
+    finally:
+        tmp_path.chmod(0o700)
+    assert any(isinstance(c, PermissionError) for c in causes_of(caught.value))
+    assert files_of(tmp_path) == before
+    assert log.record(approve()).entry.seq == 3
+    assert sorted(files_of(tmp_path)) == [FIRST_FILE, FOURTH_SEQ_FILE]
+
+
+def test_an_old_file_that_cannot_be_fsynced_starts_no_new_file(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old file's fsync comes first; when it raises, no file is created."""
+    log = three_to_a_file(tmp_path, signer)
+    before = files_of(tmp_path)
+
+    def refuse(fd: int) -> None:
+        """Fail as a disk that cannot flush does."""
+        raise OSError(5, "fsync EIO")
+
+    monkeypatch.setattr(os, "fsync", refuse)
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    assert files_of(tmp_path) == before
+
+
+def test_a_short_write_to_the_next_file_leaves_a_log_nothing_writes_to(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new file is created and its line is one byte short. The call is LogUnavailable
+    with no receipt, the first file is unchanged, and neither this writer nor a new one
+    writes anything more: an operator has to remove the file."""
+    log = three_to_a_file(tmp_path, signer)
+    first = files_of(tmp_path)[FIRST_FILE]
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", writing_all_but_the_last_byte(os.write))
+        with pytest.raises(LogUnavailable):
+            log.record(approve())
+    before = files_of(tmp_path)
+    assert sorted(before) == [FIRST_FILE, FOURTH_SEQ_FILE]
+    assert before[FIRST_FILE] == first
+    assert not before[FOURTH_SEQ_FILE].endswith(b"\n")
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    with pytest.raises(LogUnavailable):
+        open_log_with(tmp_path, signer, records_per_file=3)
+    assert files_of(tmp_path) == before
+
+
+def test_a_next_file_whose_directory_fsync_fails_holds_its_line_and_this_writer_stops(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line is in the new file, complete, with no receipt. This writer still names the
+    old file, so it refuses every later write; a new writer opens on the new file."""
+    log = three_to_a_file(tmp_path, signer)
+    real_fsync = os.fsync
+
+    def refuse_directories(fd: int) -> None:
+        """Fsync a file; fail on a directory."""
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(5, "fsync EIO")
+        real_fsync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", refuse_directories)
+        with pytest.raises(LogUnavailable):
+            log.record(approve())
+    [line] = files_of(tmp_path)[FOURTH_SEQ_FILE].splitlines()
+    assert Record.from_line(line).seq == 3
+    before = files_of(tmp_path)
+    with pytest.raises(LogUnavailable):
+        log.record(approve())
+    assert files_of(tmp_path) == before
+    open_log_with(tmp_path, signer, records_per_file=3)
+    assert [r.seq for r in records_of(tmp_path)] == [0, 1, 2, 3, 4]
+
+
+# --- what the review of the next-file change found unpinned ----------------------------
+
+
+def test_a_file_holds_a_million_records_unless_told_otherwise() -> None:
+    """SPEC §4 (issue #79): the default of `records_per_file` is 1,000,000."""
+    import inspect
+
+    assert inspect.signature(Log).parameters["records_per_file"].default == 1_000_000
+
+
+def test_log_files_are_ordered_by_the_number_in_their_names(tmp_path: Path) -> None:
+    """By the whole number, not as text, not by its last digit and not by its last eight:
+    2, 9, 10 and 100,000,001 come back in that order whatever order they were made in."""
+    from audittrail.log import _log_files
+
+    numbers = [100_000_001, 9, 2, 10]
+    for number in numbers:
+        (tmp_path / f"test.{number:016d}.jsonl").write_bytes(b"")
+    found = _log_files(tmp_path, "test")
+    assert [first_seq for first_seq, _ in found] == [2, 9, 10, 100_000_001]
+    assert [path for _, path in found] == [
+        tmp_path / f"test.{number:016d}.jsonl" for number in sorted(numbers)
+    ]
+
+
+def test_a_directory_that_cannot_be_listed_is_not_taken_for_one_with_no_log(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The first file has been moved away and the directory can be written and searched
+    but not listed. No log opens, and no genesis is written beside the later file."""
+    if os.geteuid() == 0:
+        pytest.fail("this test needs a non-root user; root ignores directory modes")
+    log = three_to_a_file(tmp_path, signer)
+    log.record(approve())
+    (tmp_path / FIRST_FILE).unlink()
+    before = files_of(tmp_path)
+    assert sorted(before) == [FOURTH_SEQ_FILE]
+    tmp_path.chmod(0o300)
+    try:
+        with pytest.raises(LogUnavailable, match="cannot read the log directory") as caught:
+            open_log(tmp_path, signer)
+    finally:
+        tmp_path.chmod(0o700)
+    assert any(isinstance(c, PermissionError) for c in causes_of(caught.value))
+    assert files_of(tmp_path) == before
+
+
+def test_a_listing_that_fails_stops_an_open_writer_and_a_new_one(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`os.listdir` failing with EIO: LogUnavailable with that error as its cause, for the
+    writer that is open and for a new one, and nothing is written or created."""
+    log = open_log(tmp_path, signer)
+    before = files_of(tmp_path)
+    planted = OSError(5, "listdir EIO")
+
+    def refuse(path: object) -> list[str]:
+        """Fail as a disk that cannot be read does."""
+        raise planted
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "listdir", refuse)
+        for write in (lambda: log.record(approve()), lambda: open_log(tmp_path, signer)):
+            with pytest.raises(LogUnavailable, match="cannot read the log directory") as caught:
+                write()
+            assert planted in causes_of(caught.value)
+    assert files_of(tmp_path) == before
+
+
+def test_a_listing_that_comes_back_empty_stops_an_open_writer(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The writer holds its file open and the directory lists nothing: it is not the newest
+    file of anything, so the write is LogUnavailable and not an IndexError."""
+    log = open_log(tmp_path, signer)
+    before = files_of(tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "listdir", lambda path: [])
+        with pytest.raises(LogUnavailable, match="not the log's newest file"):
+            log.record(approve())
+    assert files_of(tmp_path) == before

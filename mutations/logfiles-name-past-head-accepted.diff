@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 0f53edb..814cb78 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -616,8 +616,6 @@ def _records_held(first_seq: int, head: Record) -> int:
+     Counts from the two numbers alone and does not read the file. Raises `LogUnavailable`
+     when the head's `seq` is below the name's, which no file `Log` wrote can show.
+     """
+-    if head.seq < first_seq:
+-        raise LogUnavailable("the log file is named for a seq past its head")
+     return head.seq - first_seq + 1
+ 
+ 
