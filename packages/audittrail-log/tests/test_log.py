@@ -2296,6 +2296,32 @@ def test_the_newest_file_is_the_one_with_the_greatest_seq_in_its_name(
     assert Record.from_line(lines_of(tmp_path)[-1]).seq == 7
 
 
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_the_order_the_directory_lists_its_files_in_does_not_matter(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch, newest_first: bool
+) -> None:
+    """A directory may list its entries in any order. Listed oldest first or newest first,
+    the open writer and a new one both go on in the file with the greatest number."""
+    log = three_to_a_file(tmp_path, signer)
+    for _ in range(4):
+        log.record(approve())
+    real_glob = Path.glob
+
+    def ordered(self: Path, pattern: str, **kwargs: typing.Any) -> typing.Iterator[Path]:
+        """The real listing, put in the order this case asks for."""
+        return iter(sorted(real_glob(self, pattern, **kwargs), reverse=newest_first))
+
+    monkeypatch.setattr(Path, "glob", ordered)
+    assert log.record(approve()).entry.seq == 7
+    open_log_with(tmp_path, signer, records_per_file=3)
+    counts = {name: data.count(b"\n") for name, data in files_of(tmp_path).items()}
+    assert counts == {
+        "test.0000000000000000.jsonl": 3,
+        "test.0000000000000003.jsonl": 3,
+        "test.0000000000000006.jsonl": 3,
+    }
+
+
 def test_a_boot_onto_a_full_file_opens_the_next_file(
     tmp_path: Path, signer: SoftwareSigner
 ) -> None:
