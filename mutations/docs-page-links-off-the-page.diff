@@ -1,0 +1,13 @@
+diff --git a/docs/how-it-works.html b/docs/how-it-works.html
+index 9363c61..1c7ac1e 100644
+--- a/docs/how-it-works.html
++++ b/docs/how-it-works.html
+@@ -157,7 +157,7 @@ footer { margin-top: 28px; padding-top: 8px; border-top: 2px solid var(--line);
+ <a href="#p-break" data-tab="break">Break in</a>
+ <a href="#p-chain" data-tab="chain">The chain</a>
+ <a href="#p-built" data-tab="built">What is built</a>
+-<a href="#p-reference" data-tab="reference">Reference</a>
++<a href="reference.html" data-tab="reference">Reference</a>
+ </nav>
+ 
+ <section class="panel on" id="p-break">

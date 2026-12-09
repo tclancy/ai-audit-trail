@@ -1,0 +1,13 @@
+diff --git a/docs/how-it-works.html b/docs/how-it-works.html
+index 9363c61..20b5288 100644
+--- a/docs/how-it-works.html
++++ b/docs/how-it-works.html
+@@ -374,7 +374,7 @@ footer { margin-top: 28px; padding-top: 8px; border-top: 2px solid var(--line);
+ <tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>Anchors</td><td class="plan">Not built (M3)</td></tr>
+ <tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>Reconciliation</td><td class="plan">Not built (M4, M5)</td></tr>
+ <tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>Strict parse</td><td class="built">Built</td></tr>
+-<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>Verifier</td><td class="plan">Not built (next in queue)</td></tr>
++<tr><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>Verifier</td><td class="plan">Not built (next in queue)</td></tr>
+ <tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>Oracle check</td><td class="built">Built</td></tr>
+ <tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>Sign</td><td class="built">Built</td></tr>
+ <tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>Sign</td><td class="built">Built</td></tr>

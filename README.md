@@ -32,6 +32,7 @@ The demo's oracle is a standing table, so the same matching cart is approved eve
 
 ## Documents
 
+- `docs/how-it-works.html` — start here if the project is new to you: an illustrated guide to what each part does and what it adds. It is one file with nothing to fetch. GitHub shows HTML as source, so clone or download it and open it in a browser.
 - `SPEC.md` — the contract: wire format, invariants, verifier checks, consumer rules, threat model.
 - `PLAN.md` — milestones and the engineering rules.
 - `CLAUDE.md` — instructions for agents working in this repository. Humans should read it too; it is the short version of the rules.
