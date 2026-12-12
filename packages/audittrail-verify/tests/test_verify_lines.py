@@ -72,7 +72,8 @@ def test_every_tail_of_a_positive_vector_passes(name: str) -> None:
     """Lines from any point to the end pass: the first one given is held to the genesis
     rule and its own signature, and its predecessor is not asked for."""
     lines, keyring = lines_of(name), keyring_for(name)
-    for start in range(1, len(lines)):
+    assert lines
+    for start in range(len(lines)):
         assert verify_lines(lines[start:], keyring) is None
 
 

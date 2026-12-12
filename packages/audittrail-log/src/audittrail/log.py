@@ -4,15 +4,18 @@
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
 `fsync`s it. A record that follows a full file is written as the first line of a new file
-(SPEC §3.6). Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
+(SPEC §3.6). Any failure at any step is `LogUnavailable` and no line is ever rewritten; the one
+change to bytes already on disk is the cut of a torn fragment at boot. The
 exact guarantee: a line for which `record()`, `heartbeat()` or `rotate_key()` raised may
 still be on disk, complete and correctly chained, with no receipt issued; a short write (disk
 full, size limit) can leave partial bytes that every open writer then refuses and the next
 boot discards. Every write also requires the signer to be the log's current key (I14).
 Opening an existing log is the boot self-check (I9): the last `BOOT_VERIFY_LINES` lines of
 the newest file must pass checks 1 to 5 of the `audittrail-verify` package under the keyring
-file given, and a torn fragment after them is cut off and counted in the boot record. Does
-not write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
+file given, and a torn fragment after them is cut off and counted in the boot record. The
+boot record itself must pass the same checks under that keyring before it is written, at
+genesis too.
+Does not write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
 Not here yet: anchors (M3).
 """
 
@@ -73,7 +76,12 @@ _WRITE_FAILURES = (OSError, RecordError, SigningError)
 
 
 class LogUnavailable(Exception):
-    """The log could not be read, extended, or trusted. The caller rejects; nothing was written."""
+    """The log could not be read, extended, or trusted. The caller rejects.
+
+    Does not say the disk is unchanged: a whole line may be on disk without a receipt, a
+    short write may have left part of one, and a boot may have cut a torn fragment off
+    before the failure.
+    """
 
 
 @final
@@ -171,8 +179,8 @@ class Log:
 
         Genesis happens only when no log file exists for `log_id`. Otherwise the log goes on
         in its newest file, the one with the greatest `first_seq` in its name, whether or not
-        the earlier files are still in the directory. A newest file whose last line is not a
-        complete, valid record is refused, and so is any file for `log_id` whose name is not
+        the earlier files are still in the directory. A newest file that holds no complete
+        line is refused, and so is any file for `log_id` whose name is not
         `<log_id>.<16 digits>.jsonl`. A file holds `records_per_file` records; the record
         after that is the first line of the next file (SPEC §3.6, issue #79), and the value
         may differ from one opening to the next. `reasons` is asked before every
@@ -186,11 +194,12 @@ class Log:
         file, read once here with the verifier's loader, on every opening; one that does not
         load opens no log. On an existing log the last `BOOT_VERIFY_LINES` lines of the
         newest file must pass the verifier's checks 1 to 5 under it, and a torn fragment
-        after the last of them is cut off and counted in the boot record (I9; `_tail_of`
-        says which fragments). At genesis there is no line to check, and the keyring is not
-        compared with the signer. Does not verify anything before those lines, does not read
-        any file but the newest, does not run checks 6, 7 or 9, and does not read the anchor
-        sink; those are the verifier's.
+        after the last of them is cut off and counted in the boot record (I9; `_require_torn`
+        says which fragments). The boot record must pass the same checks under the keyring
+        before it is written, after the head's line or alone at genesis, so a signer whose
+        key the keyring does not list for that `seq` opens nothing. Does not verify
+        anything before those lines, does not read any file but the newest, does not run
+        checks 6, 7 or 9, and does not read the anchor sink; those are the verifier's.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
@@ -280,6 +289,7 @@ class Log:
                 )
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot build genesis: {e}") from e
+            _require_boot_verifies([line], self._boot_keyring)
             _create_with_line(self._path, line)
             self._head, self._head_hash = Record.from_line(line), _sha256_of(line)
 
@@ -370,7 +380,9 @@ class Log:
         is not read. A boot record is this writer's first write to an existing log: its
         head comes from `_verified_head`, its fields are built here from the number of torn
         bytes found, whatever `specific` holds, and those bytes are cut off after the line
-        is signed and before it is written, so a boot that is refused changes nothing.
+        is signed, has passed `_require_boot_verifies` and before it is written, so a boot
+        refused up to there changes nothing. A failure of the cut's own fsync or of the
+        write after it leaves the file without the fragment and without a boot record.
         """
         with self._lock:
             try:
@@ -396,6 +408,8 @@ class Log:
                 line = self._signed_line(
                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                 )
+                if record_type == "boot":
+                    _require_boot_verifies([head.line(), line], self._boot_keyring)
                 if torn:
                     _cut_from_end(fd, torn)
                 path = self._write_after(fd, first_seq, head, line)
@@ -514,13 +528,30 @@ def _load_boot_keyring(path: Path) -> VerifierKeyring:
     """Load the keyring file with the verifier's strict loader; any failure is `LogUnavailable`.
 
     That is a file that cannot be read, a path the OS refuses, and a file that is not SPEC
-    §3.8. Does not check that the keyring is for this log or lists the signer; the check
-    of an existing log's last lines does, and at genesis nothing does.
+    §3.8. Does not check that the keyring is for this log or lists the signer; the checks
+    of an existing log's last lines and of the boot record about to be written do.
     """
     try:
         return load_keyring(path)
     except (OSError, ValueError) as e:
         raise LogUnavailable(f"cannot load the keyring: {e}") from e
+
+
+def _require_boot_verifies(lines: list[bytes], keyring: VerifierKeyring) -> None:
+    """Raise `LogUnavailable` unless a boot line about to be written verifies under the keyring.
+
+    `lines` is the boot line alone at genesis, and otherwise the head's line and then the
+    boot line; they must pass the verifier's checks 1 to 5 as given. So a signer whose key
+    is not the one the keyring lists under its `kid`, a `seq` outside that key's window and
+    a keyring for another log all stop the boot before it writes a line the next boot would
+    refuse. Does not write, and does not check the lines before the head again.
+    """
+    failure = verify_lines(lines, keyring)
+    if failure is not None:
+        raise LogUnavailable(
+            f"the boot record would not verify under the keyring: "
+            f"check {failure.check}: {failure.message}"
+        )
 
 
 def _tail_of(fd: int) -> tuple[list[bytes], bytes]:

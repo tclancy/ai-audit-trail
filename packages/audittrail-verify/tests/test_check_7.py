@@ -925,6 +925,15 @@ def test_a_truncated_genesis_is_held_to_the_same_rule() -> None:
     assert check_7([truncated], at(genesis)) == (None, [])
 
 
+@pytest.mark.parametrize("count", [1, 1398])
+def test_a_plain_genesis_may_not_hash_a_count(count: int) -> None:
+    """An `R_BOOT` record hashes the line with 0 at `seq` 0 as at any other boot."""
+    [genesis] = records_of("positive/genesis-boot")
+    assert genesis["reason"] == "R_BOOT"
+    counted = {**genesis, "oracle_ref": line_hash(count)}
+    assert check_7([counted], at(genesis))[0] == (1, WRONG_HASH)
+
+
 @pytest.mark.parametrize(
     ("vector", "count"), [("boot-truncated", 1), ("boot-truncated-at-limit", 1398)]
 )

@@ -362,11 +362,10 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
     assert (tmp_path / "keyring.json").exists() == (error is LogUnavailable)
 
 
-def test_the_keyring_is_written_before_the_log_opens(
+def test_a_log_directory_that_cannot_be_listed_leaves_no_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Log` reads the keyring when it opens (I9), so the stub writes it first. A directory
-    the log cannot use is `LogUnavailable`, and the keyring written for it loads."""
+    """A missing directory is refused before the keyring is written."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     with pytest.raises(LogUnavailable, match="cannot read the log directory"):
         open_gate(
@@ -376,7 +375,32 @@ def test_the_keyring_is_written_before_the_log_opens(
             tmp_path / "oracle.json",
             REASONS,
         )
-    Keyring.load(tmp_path / "keyring.json")
+    assert not (tmp_path / "keyring.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a directory whatever its mode")
+def test_a_second_gate_that_cannot_list_the_log_directory_leaves_the_keyring_alone(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """The log is there and its directory cannot be listed. That is not a directory without
+    a log: the second boot is refused, and the keyring that verifies the log is still the
+    one on disk."""
+    receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
+    before = (tmp_path / "keyring.json").read_bytes()
+    (tmp_path / "log").chmod(0o000)
+    try:
+        with pytest.raises(LogUnavailable, match="cannot read the log directory"):
+            open_gate(
+                tmp_path / "log",
+                tmp_path / "keyring.json",
+                "skeleton",
+                tmp_path / "oracle.json",
+                REASONS,
+            )
+    finally:
+        (tmp_path / "log").chmod(0o700)
+    assert (tmp_path / "keyring.json").read_bytes() == before
+    Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
 
 
 def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
