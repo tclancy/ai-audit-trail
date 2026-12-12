@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 72563ee..b2bcfad 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -289,7 +289,6 @@ class Log:
+                 )
+             except _WRITE_FAILURES as e:
+                 raise LogUnavailable(f"cannot build genesis: {e}") from e
+-            _require_boot_verifies([line], self._boot_keyring)
+             _create_with_line(self._path, line)
+             self._head, self._head_hash = Record.from_line(line), _sha256_of(line)
+ 

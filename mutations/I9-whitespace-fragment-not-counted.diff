@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 72563ee..cb1f434 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -483,7 +483,7 @@ class Log:
+             )
+         head = Record.from_line(lines[-1])
+         self._head, self._head_hash = head, _sha256_of(lines[-1])
+-        return head, len(fragment)
++        return head, len(fragment.strip())
+ 
+     def _signed_line(
+         self, record_type: str, specific: dict[str, Any], *, seq: int, prev: str, kid: str

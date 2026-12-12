@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index f90e6a4..afb5d4a 100644
+index 72563ee..0000d7f 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -278,7 +278,7 @@ class Log:
+@@ -287,7 +287,7 @@ class Log:
                  line = self._signed_line(
                      "boot", self._boot_fields(0), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
                  )
 -            except _WRITE_FAILURES as e:
 +            except (RecordError, SigningError) as e:
                  raise LogUnavailable(f"cannot build genesis: {e}") from e
+             _require_boot_verifies([line], self._boot_keyring)
              _create_with_line(self._path, line)
-             self._head, self._head_hash = Record.from_line(line), _sha256_of(line)

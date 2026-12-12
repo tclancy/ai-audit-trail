@@ -1,11 +1,11 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index f90e6a4..78c890f 100644
+index 72563ee..530d204 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -396,8 +396,6 @@ class Log:
-                 line = self._signed_line(
-                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
+@@ -410,8 +410,6 @@ class Log:
                  )
+                 if record_type == "boot":
+                     _require_boot_verifies([head.line(), line], self._boot_keyring)
 -                if torn:
 -                    _cut_from_end(fd, torn)
                  path = self._write_after(fd, first_seq, head, line)
