@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..be33872 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -560,8 +560,6 @@ def _require_torn(fragment: bytes) -> None:
+     """
+     if not fragment:
+         return
+-    if len(fragment) > MAX_LINE_BYTES:
+-        raise LogUnavailable("more bytes follow the last line than any record holds")
+     if _parses(fragment):
+         raise LogUnavailable("the bytes after the last line parse; they are not a torn write")
+ 

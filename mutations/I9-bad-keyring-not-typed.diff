@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..77e6599 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -519,7 +519,7 @@ def _load_boot_keyring(path: Path) -> VerifierKeyring:
+     """
+     try:
+         return load_keyring(path)
+-    except (OSError, ValueError) as e:
++    except OSError as e:
+         raise LogUnavailable(f"cannot load the keyring: {e}") from e
+ 
+ 

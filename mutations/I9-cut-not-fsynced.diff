@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..ea4d0ef 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -587,7 +587,6 @@ def _cut_from_end(fd: int, count: int) -> None:
+     fails the bytes are gone with no record of them.
+     """
+     os.ftruncate(fd, os.fstat(fd).st_size - count)
+-    os.fsync(fd)
+ 
+ 
+ def _require_own_reasons(reasons: Reasons) -> None:

@@ -1,0 +1,15 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..507fef7 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -573,8 +573,8 @@ def _parses(data: bytes) -> bool:
+     record. Does not apply the schema.
+     """
+     try:
+-        parse_line(data)
+-    except ParseError:
++        Record.from_line(data)
++    except RecordError:
+         return False
+     return True
+ 

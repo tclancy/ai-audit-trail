@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..9f843db 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -307,7 +307,7 @@ class Log:
+             "oracle": "not_consulted",
+             "oracle_ref": _sha256_of(config.encode("ascii")),
+             "decision": "reject",
+-            "reason": "R_BOOT" if truncated_bytes == 0 else "R_BOOT_TRUNCATED",
++            "reason": "R_BOOT",
+             "canary": "not_run",
+         }
+ 

@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
-index a0ff987..a4ccfb9 100644
+index 84afa25..dd25a92 100644
 --- a/packages/audittrail-verify/src/audittrail_verify/checks.py
 +++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
-@@ -278,7 +278,7 @@ def _check_7_heartbeats(
+@@ -310,7 +310,7 @@ def _check_7_heartbeats(
              problem = "more than 2 x heartbeat_s after the record before it"
              return Failure(7, line.file, line.number, problem), findings
          findings.append(_downtime(records[i - 1], record, gap_us))
@@ -10,4 +10,4 @@ index a0ff987..a4ccfb9 100644
 +    return _stale(lines[-1], records[0], limit_us, now), findings
  
  
- def _decisions_counted(records: list[dict[str, Any]]) -> list[int | None]:
+ def _boot_hash_problem(boot: dict[str, Any], config: BootConfig) -> str | None:

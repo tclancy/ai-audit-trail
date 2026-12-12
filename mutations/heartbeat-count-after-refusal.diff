@@ -1,16 +1,16 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 0f53edb..032d514 100644
+index f90e6a4..d4e8a60 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -365,6 +365,7 @@ class Log:
-                     specific = {**specific, "cart_hash": self._head_hash}
+@@ -393,6 +393,7 @@ class Log:
+                     specific = {**self._boot_fields(torn), "cart_hash": self._head_hash}
                  if record_type == "heartbeat":
                      specific = {**specific, "since_hb": self._since_hb}
 +                self._since_hb = _since_hb_after(record_type, self._since_hb)
                  line = self._signed_line(
                      record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                  )
-@@ -380,7 +381,6 @@ class Log:
+@@ -406,7 +407,6 @@ class Log:
              entry = Record.from_line(line)
              self._path = path
              self._head, self._head_hash = entry, _sha256_of(line)

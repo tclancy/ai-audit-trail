@@ -1,12 +1,12 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 0f53edb..f252bf1 100644
+index f90e6a4..c30aeed 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -177,7 +177,6 @@ class Log:
+@@ -194,7 +194,6 @@ class Log:
          """
          if type(reasons) is not Reasons:
              raise TypeError("reasons: not a Reasons")
 -        _require_own_reasons(reasons)
          _check_identity(log_id, actor, template_hash, model_id, policy_hash)
          _check_cadence(heartbeat_s, anchor_every, anchor_max_s, records_per_file)
-         self._dir = Path(directory)
+         self._boot_keyring = _load_boot_keyring(keyring_path)

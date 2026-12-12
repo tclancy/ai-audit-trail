@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..d10f40b 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -534,7 +534,7 @@ def _tail_of(fd: int) -> tuple[list[bytes], bytes]:
+     `_require_torn` refuses. Does not change the file and does not check any line.
+     """
+     size = os.fstat(fd).st_size
+-    window = (BOOT_VERIFY_LINES + 1) * (MAX_LINE_BYTES + 1)
++    window = BOOT_VERIFY_LINES * (MAX_LINE_BYTES + 1)
+     start = max(0, size - window)
+     tail = os.pread(fd, window, start)
+     if len(tail) != size - start:

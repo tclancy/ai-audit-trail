@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 8181597..01cbcbd 100644
+index f90e6a4..afb5d4a 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -257,7 +257,7 @@ class Log:
+@@ -278,7 +278,7 @@ class Log:
                  line = self._signed_line(
-                     "boot", self._boot_fields(), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
+                     "boot", self._boot_fields(0), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
                  )
 -            except _WRITE_FAILURES as e:
 +            except (RecordError, SigningError) as e:

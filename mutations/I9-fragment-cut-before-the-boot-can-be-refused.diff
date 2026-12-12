@@ -1,0 +1,21 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..f8905d7 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -383,6 +383,7 @@ class Log:
+                 torn = 0
+                 if record_type == "boot":
+                     head, torn = self._verified_head(fd)
++                    _cut_from_end(fd, torn)
+                 else:
+                     head = self._require_disk_head_matches(fd)
+                 kid = _kid_of(self._signer)
+@@ -396,8 +397,6 @@ class Log:
+                 line = self._signed_line(
+                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
+                 )
+-                if torn:
+-                    _cut_from_end(fd, torn)
+                 path = self._write_after(fd, first_seq, head, line)
+             except _WRITE_FAILURES as e:
+                 raise LogUnavailable(f"cannot append to the log: {e}") from e

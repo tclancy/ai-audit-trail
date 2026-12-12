@@ -1,9 +1,9 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 8181597..fccec88 100644
+index f90e6a4..ab75381 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -353,6 +353,9 @@ class Log:
-                     specific = {**specific, "cart_hash": self._head_hash}
+@@ -393,6 +393,9 @@ class Log:
+                     specific = {**self._boot_fields(torn), "cart_hash": self._head_hash}
                  if record_type == "heartbeat":
                      specific = {**specific, "since_hb": self._since_hb}
 +                if next_signer is not None:

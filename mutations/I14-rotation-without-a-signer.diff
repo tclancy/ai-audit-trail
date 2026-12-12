@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index e8f5ac6..84ea0f9 100644
+index f90e6a4..cf46152 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -357,7 +357,7 @@ class Log:
-                 head = self._require_disk_head_matches(fd)
+@@ -387,7 +387,7 @@ class Log:
+                     head = self._require_disk_head_matches(fd)
                  kid = _kid_of(self._signer)
                  _require_current_key(head, kid)
 -                if record_type == "rotation":
 +                if next_signer is not None:
                      specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
                  if record_type == "boot":
-                     specific = {**specific, "cart_hash": self._head_hash}
+                     specific = {**self._boot_fields(torn), "cart_hash": self._head_hash}

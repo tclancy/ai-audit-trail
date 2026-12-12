@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 84afa25..7b83e07 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -105,8 +105,6 @@ def verify_lines(raw_lines: list[bytes], keyring: Keyring) -> Failure | None:
+     not run checks 6, 7 or 9, reads no file and no clock, and says nothing about any record
+     before the first line given.
+     """
+-    if not raw_lines:
+-        return Failure(1, "", 1, "no lines")
+     lines: list[Line] = []
+     records: list[dict[str, Any]] = []
+     for number, raw in enumerate(raw_lines, start=1):

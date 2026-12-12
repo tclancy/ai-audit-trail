@@ -1,9 +1,9 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 96142ca..8469fd0 100644
+index f90e6a4..2ea04cf 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -177,10 +177,7 @@ class Log:
-         self._boot_config_hash = _sha256_of(config.encode("ascii"))
+@@ -213,10 +213,7 @@ class Log:
+         self._anchor_max_s = anchor_max_s
          self._lock = threading.Lock()
          self._mono_base = time.monotonic_ns()
 -        try:
