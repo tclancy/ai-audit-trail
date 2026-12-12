@@ -55,8 +55,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 15 {
-		t.Fatalf("want 15 positive vectors, got %d", len(dirs))
+	if len(dirs) != 17 {
+		t.Fatalf("want 17 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -77,8 +77,8 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 42 {
-		t.Fatalf("want 42 negative vectors, got %d", len(dirs))
+	if len(dirs) != 45 {
+		t.Fatalf("want 45 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
@@ -504,8 +504,70 @@ func vectorNow(t *testing.T, dir string) time.Time {
 	return now
 }
 
+// bootHashHolds is the boot-record rule of SPEC §5 check 7 (issue #82): an
+// R_BOOT record's oracle_ref is the hash of the configuration line, which
+// ends in a truncated_bytes count of 0, and an R_BOOT_TRUNCATED record's is
+// the hash of that line with a count from 1 to maxLineBytes in place of the
+// 0. It does not say which count.
+func bootHashHolds(o map[string]any, config string) bool {
+	if o["reason"] != "R_BOOT_TRUNCATED" {
+		return o["oracle_ref"] == hashText(config)
+	}
+	stem := strings.TrimSuffix(config, "0")
+	for n := 1; n <= maxLineBytes; n++ {
+		if o["oracle_ref"] == hashText(stem+fmt.Sprint(n)) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestTruncatedBootVectorsAreWhatTheyClaim pins the five vectors of issue
+// #82: each is boot, decision, boot, decision; the second boot record
+// carries the reason and the hash of the count named here; and the counts in
+// the positives are the two ends of the range while those in the negatives
+// are one outside each end, and a count under the reason that has none.
+func TestTruncatedBootVectorsAreWhatTheyClaim(t *testing.T) {
+	out := generated(t)
+	if !strings.HasSuffix(bootConfig, ";truncated_bytes=0") || maxLineBytes != 1398 {
+		t.Fatal("the configuration line or the longest line is not what the counts assume")
+	}
+	for _, c := range []struct {
+		kind, name, reason string
+		count              int
+	}{
+		{"positive", "boot-truncated", "R_BOOT_TRUNCATED", 1},
+		{"positive", "boot-truncated-at-limit", "R_BOOT_TRUNCATED", 1398},
+		{"negative", "boot-truncated-count-zero", "R_BOOT_TRUNCATED", 0},
+		{"negative", "boot-truncated-over-limit", "R_BOOT_TRUNCATED", 1399},
+		{"negative", "boot-count-not-zero", "R_BOOT", 1},
+	} {
+		lines := readLog(t, filepath.Join(out, c.kind, c.name))
+		types := ""
+		for _, l := range lines {
+			types += parse(t, l)["type"].(string) + " "
+		}
+		if types != "boot decision boot decision " {
+			t.Errorf("%s: records are %q", c.name, types)
+			continue
+		}
+		first, second := parse(t, lines[0]), parse(t, lines[2])
+		line := fmt.Sprintf("heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=%d", c.count)
+		if first["reason"] != "R_BOOT" || first["oracle_ref"] != hashText(bootConfig) {
+			t.Errorf("%s: the genesis boot record is not a plain one", c.name)
+		}
+		if second["reason"] != c.reason || second["oracle_ref"] != hashText(line) {
+			t.Errorf("%s: the second boot record is not %s hashing a count of %d", c.name, c.reason, c.count)
+		}
+		if bootHashHolds(second, bootConfig) != (c.kind == "positive") {
+			t.Errorf("%s: the boot rule does not judge it as its kind says", c.name)
+		}
+	}
+}
+
 // heartbeatsHold is SPEC §5 check 7. heartbeat_s is the first number in the
-// configuration line; every boot record's oracle_ref is that line's hash; no
+// configuration line; every boot record's oracle_ref is the hash bootHashHolds
+// requires; no
 // record is more than 2 x heartbeat_s after the one before it unless it is a
 // boot record; and the last record is not more than 2 x heartbeat_s before
 // now. It does not report the gap that ends at a boot record.
@@ -522,7 +584,7 @@ func heartbeatsHold(objs []map[string]any, config string, now time.Time) bool {
 			return false
 		}
 		if o["type"] == "boot" {
-			if o["oracle_ref"] != hashText(config) {
+			if !bootHashHolds(o, config) {
 				return false
 			}
 		} else if i > 0 && ts.Sub(before) > limit {

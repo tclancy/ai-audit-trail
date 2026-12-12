@@ -753,6 +753,7 @@ def receipt(tmp_path: Path, dev: None) -> Receipt:
         "test",
         SoftwareSigner("gate-test-1", seed("gate-test-1")),
         reasons=Reasons.load(SPEC / "reasons.txt"),
+        keyring_path=SPEC / "vectors" / "keyring.json",
         actor="spiffe://test.local/gate",
         template_hash="sha256:" + hashlib.sha256(b"test-template-v1").hexdigest(),
         model_id="test-model-1",

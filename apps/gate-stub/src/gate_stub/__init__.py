@@ -210,32 +210,35 @@ def write_dev_keyring(path: Path, kid: str, seed: bytes, log_id: str) -> None:
 def open_gate(
     directory: Path, keyring_path: Path, log_id: str, oracle_path: Path, reasons_path: Path
 ) -> Gate:
-    """Draw a dev seed, open the log (writing its boot record), write the keyring, return the gate.
+    """Draw a dev seed, write the keyring, open the log (writing its boot record), return the gate.
 
     Refuses outside `AUDITTRAIL_DEV=1` because `SoftwareSigner` does. Refuses a directory that
     already holds a log for `log_id`: a per-boot key can only sign a log it started, and a
-    second boot would leave lines no keyring verifies. Keeps no copy of the seed and writes
-    no keyring for a log that did not boot. Does not read `oracle_path`: the oracle is
-    consulted per request, so a gate can boot while its oracle is down. Reads `reasons_path`
-    once, before anything is written: a gate with no readable reasons file does not boot.
+    second boot would leave lines no keyring verifies. Keeps no copy of the seed. The keyring
+    is written first because `Log` reads it when it opens (I9), so a log that then fails to
+    boot leaves a keyring that names a key nothing was signed with. Does not read
+    `oracle_path`: the oracle is consulted per request, so a gate can boot while its oracle
+    is down. Reads `reasons_path` once, before anything is written: a gate with no readable
+    reasons file does not boot.
     """
     if any(Path(directory).glob(f"{log_id}.*.jsonl")):
         raise LogUnavailable(f"a log for {log_id} exists; a dev gate boots from genesis only")
     reasons = Reasons.load(reasons_path)
     seed = os.urandom(32)
     signer = SoftwareSigner(KID, seed)
+    write_dev_keyring(keyring_path, KID, seed, log_id)
     log = Log(
         directory,
         log_id,
         signer,
         reasons=reasons,
+        keyring_path=keyring_path,
         actor=ACTOR,
         template_hash=TEMPLATE_HASH,
         model_id=MODEL_ID,
         policy_hash=POLICY_HASH,
         heartbeat_s=HEARTBEAT_S,
     )
-    write_dev_keyring(keyring_path, KID, seed, log_id)
     return Gate(log, Path(oracle_path))
 
 

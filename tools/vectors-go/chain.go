@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/ed25519"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -138,6 +139,24 @@ func (c *chain) reboot() []byte {
 		"reason": "R_BOOT", "cart_hash": c.prev, "oracle_ref": hashText(bootConfig),
 		"boot": secondBootULID, "mono": int64(0),
 	})
+}
+
+// bootConfigCutting is bootConfig with n in place of its truncated_bytes
+// count of 0: the line a boot record hashes when it cut n bytes off the end
+// of the log before it was written (SPEC §3.4, issue #82).
+func bootConfigCutting(n int) string {
+	return strings.TrimSuffix(bootConfig, "0") + fmt.Sprint(n)
+}
+
+// truncatedBootFields returns the specific fields of a second boot record
+// with the given reason whose oracle_ref hashes bootConfigCutting(n). It
+// does not check that the reason and the count go together; negative
+// vectors rely on that.
+func (c *chain) truncatedBootFields(reason string, n int) map[string]any {
+	return map[string]any{
+		"reason": reason, "cart_hash": c.prev, "oracle_ref": hashText(bootConfigCutting(n)),
+		"boot": secondBootULID, "mono": int64(0),
+	}
 }
 
 // decisionFields returns the specific fields of an approve or reject decision.

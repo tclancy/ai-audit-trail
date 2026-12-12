@@ -26,11 +26,15 @@ VECTORS = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 REASONS = VECTORS.parent / "reasons.txt"
 BOOT_CONFIG = VECTORS / "boot-config.txt"
 CONFIG_LINE = b"heartbeat_s=60;anchor_max_s=900;anchor_every=1000;truncated_bytes=0"
-CONFIG = BootConfig("sha256:" + hashlib.sha256(CONFIG_LINE).hexdigest(), 60)
+CONFIG = parse_boot_config(CONFIG_LINE + b"\n")
 LIMIT = timedelta(seconds=120)
 MS = timedelta(milliseconds=1)
 US = timedelta(microseconds=1)
 WRONG_COUNT = "since_hb is not the decisions since the last heartbeat or boot record"
+WRONG_HASH = "boot record does not hash the given boot configuration"
+WRONG_TRUNCATED_HASH = (
+    "truncated boot record does not hash the configuration with a count it may carry"
+)
 
 
 def records_of(name: str) -> list[dict[str, Any]]:
@@ -82,12 +86,15 @@ def run(
 @pytest.mark.parametrize(
     ("vector", "line", "message"),
     [
-        ("boot-config-mismatch", 1, "boot record does not hash the given boot configuration"),
+        ("boot-config-mismatch", 1, WRONG_HASH),
         ("heartbeat-gap", 3, "more than 2 x heartbeat_s after the record before it"),
         ("stale", 3, "stale: the last record is more than 2 x heartbeat_s before now"),
         ("since-hb-too-high", 3, WRONG_COUNT),
         ("since-hb-too-low", 3, WRONG_COUNT),
         ("since-hb-counts-before-boot", 5, WRONG_COUNT),
+        ("boot-truncated-count-zero", 3, WRONG_TRUNCATED_HASH),
+        ("boot-truncated-over-limit", 3, WRONG_TRUNCATED_HASH),
+        ("boot-count-not-zero", 3, WRONG_HASH),
     ],
 )
 def test_each_check_7_vector_fails_for_its_own_reason_on_its_own_line(
@@ -164,6 +171,9 @@ def test_the_committed_boot_configuration_is_the_line_every_vector_boot_hashes()
         CONFIG_LINE.replace(b"anchor_max_s=900", b"anchor_max_s=0") + b"\n",
         CONFIG_LINE.replace(b"anchor_every=1000", b"anchor_every=0") + b"\n",
         CONFIG_LINE.replace(b"truncated_bytes=0", b"truncated_bytes=00") + b"\n",
+        CONFIG_LINE.replace(b"truncated_bytes=0", b"truncated_bytes=1") + b"\n",
+        CONFIG_LINE.replace(b"truncated_bytes=0", b"truncated_bytes=1398") + b"\n",
+        CONFIG_LINE.replace(b"truncated_bytes=0", b"truncated_bytes=") + b"\n",
         CONFIG_LINE.replace(b"truncated_bytes=0", b"truncated_bytes=" + str(2**53).encode())
         + b"\n",
         CONFIG_LINE.replace(b";", b"; ") + b"\n",
@@ -175,7 +185,8 @@ def test_the_committed_boot_configuration_is_the_line_every_vector_boot_hashes()
     ],
 )
 def test_a_boot_configuration_that_is_not_exactly_the_line_is_refused(data: bytes) -> None:
-    """One line, its four names in order, plain decimal numbers in range, one newline."""
+    """One line, its four names in order, plain decimal cadences in range, a count of 0
+    (issue #82), one newline."""
     with pytest.raises(BadBootConfig):
         parse_boot_config(data)
 
@@ -187,9 +198,9 @@ def test_a_boot_configuration_given_as_text_is_refused() -> None:
 
 
 def test_the_largest_numbers_a_boot_configuration_may_hold_are_accepted() -> None:
-    """2^53 − 1 for each cadence and for `truncated_bytes`; `heartbeat_s` is the first number."""
+    """2^53 − 1 for each cadence; `heartbeat_s` is the first number."""
     top = str(2**53 - 1)
-    line = f"heartbeat_s=7;anchor_max_s={top};anchor_every={top};truncated_bytes={top}\n"
+    line = f"heartbeat_s=7;anchor_max_s={top};anchor_every={top};truncated_bytes=0\n"
     assert parse_boot_config(line.encode("ascii")).heartbeat_s == 7
     line = f"heartbeat_s={top};anchor_max_s=1;anchor_every=1;truncated_bytes=0\n"
     config = parse_boot_config(line.encode("ascii"))
@@ -261,7 +272,7 @@ def test_the_gap_limit_is_twice_heartbeat_s_to_the_millisecond() -> None:
 def test_the_gap_limit_follows_the_configuration_given() -> None:
     """Under `heartbeat_s=30` the limit is 60 s: the same two records now fail."""
     genesis, decision = records_of("positive/decision-approve")
-    half = BootConfig(genesis["oracle_ref"], 30)
+    half = BootConfig(genesis["oracle_ref"], 30, frozenset())
     on_limit = {**decision, "ts": ts_of(at(genesis, timedelta(seconds=60)))}
     assert check_7([genesis, on_limit], at(on_limit), half) == (None, [])
     over = {**decision, "ts": ts_of(at(genesis, timedelta(seconds=60) + MS))}
@@ -833,3 +844,100 @@ def test_each_ts_vector_is_exit_2_at_check_2(
     assert report["first_failing_check"] == 2
     assert report["checks_passed"] == [1]
     assert "names no UTC instant" in report["failures"][0]["message"]
+
+
+# --- a boot record written after a discard (issue #82) ----------------------------
+
+
+def line_hash(truncated_bytes: int, line: bytes = CONFIG_LINE) -> str:
+    """SPEC §3.4, written out here: the hash of a configuration line with that count in it."""
+    stem = line.removesuffix(b"0")
+    assert stem.endswith(b"truncated_bytes=")
+    return "sha256:" + hashlib.sha256(stem + str(truncated_bytes).encode("ascii")).hexdigest()
+
+
+def restart_with_second_boot(reason: str, oracle_ref: str) -> list[dict[str, Any]]:
+    """The `restart` vector's records with the second `boot` record's reason and hash replaced."""
+    records = records_of("positive/restart")
+    assert [r["type"] for r in records] == ["boot", "decision", "boot", "decision"]
+    records[2] = {**records[2], "reason": reason, "oracle_ref": oracle_ref}
+    check_record(records[2])
+    return records
+
+
+def test_the_configuration_carries_the_hash_of_every_count_a_boot_may_cut_off() -> None:
+    """1398 hashes, one for each count from 1 to the longest record line: not the hash for
+    0, which is `line_hash`, and not the one for 1399."""
+    assert len(CONFIG.truncated_hashes) == 1398
+    assert line_hash(0) == CONFIG.line_hash
+    assert CONFIG.line_hash not in CONFIG.truncated_hashes
+    assert {line_hash(1), line_hash(2), line_hash(700), line_hash(1398)} <= CONFIG.truncated_hashes
+    assert line_hash(1399) not in CONFIG.truncated_hashes
+    assert CONFIG.truncated_hashes == {line_hash(n) for n in range(1, 1399)}
+
+
+def test_the_truncated_hashes_are_of_the_line_given_and_no_other() -> None:
+    """Another configuration's truncated hashes share nothing with this one's."""
+    other = CONFIG_LINE.replace(b"heartbeat_s=60", b"heartbeat_s=30")
+    config = parse_boot_config(other + b"\n")
+    assert config.truncated_hashes == {line_hash(n, other) for n in range(1, 1399)}
+    assert not config.truncated_hashes & CONFIG.truncated_hashes
+
+
+@pytest.mark.parametrize("count", [1, 2, 9, 10, 700, 1397, 1398])
+def test_a_truncated_boot_that_hashes_the_line_with_a_count_it_may_carry_passes(
+    count: int,
+) -> None:
+    """`R_BOOT_TRUNCATED` with the hash of the given line and any count from 1 to 1398."""
+    records = restart_with_second_boot("R_BOOT_TRUNCATED", line_hash(count))
+    assert check_7(records, at(records[-1])) == (None, [])
+
+
+@pytest.mark.parametrize("count", [0, 1399, 1400, 13980, 2**53 - 1])
+def test_a_truncated_boot_with_a_count_it_may_not_carry_fails(count: int) -> None:
+    """A count of 0 is not a truncation, and nothing over the longest record line is ever
+    cut off: check 7 fails at the boot record."""
+    records = restart_with_second_boot("R_BOOT_TRUNCATED", line_hash(count))
+    assert check_7(records, at(records[-1]))[0] == (3, WRONG_TRUNCATED_HASH)
+
+
+def test_a_truncated_boot_under_another_configuration_fails() -> None:
+    """The count is the only part of the line a truncated boot may differ in."""
+    other = CONFIG_LINE.replace(b"heartbeat_s=60", b"heartbeat_s=30")
+    records = restart_with_second_boot("R_BOOT_TRUNCATED", line_hash(5, other))
+    assert check_7(records, at(records[-1]))[0] == (3, WRONG_TRUNCATED_HASH)
+
+
+@pytest.mark.parametrize("count", [1, 5, 1398])
+def test_a_boot_that_says_it_cut_nothing_off_may_not_hash_a_count(count: int) -> None:
+    """`R_BOOT` carries the hash of the line as given, count 0, and no other."""
+    records = restart_with_second_boot("R_BOOT", line_hash(count))
+    assert check_7(records, at(records[-1]))[0] == (3, WRONG_HASH)
+
+
+def test_a_truncated_genesis_is_held_to_the_same_rule() -> None:
+    """Check 7 asks only what the record hashes. Whether a genesis can have cut anything
+    off is not its question; the rule is the same at every `boot` record."""
+    [genesis] = records_of("positive/genesis-boot")
+    truncated = {**genesis, "reason": "R_BOOT_TRUNCATED"}
+    assert check_7([truncated], at(genesis))[0] == (1, WRONG_TRUNCATED_HASH)
+    truncated["oracle_ref"] = line_hash(1)
+    assert check_7([truncated], at(genesis)) == (None, [])
+
+
+@pytest.mark.parametrize(
+    ("vector", "count"), [("boot-truncated", 1), ("boot-truncated-at-limit", 1398)]
+)
+def test_the_truncated_boot_vectors_carry_the_counts_at_each_end_of_the_range(
+    vector: str, count: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each passes check 7 end to end, and its second `boot` record is `R_BOOT_TRUNCATED`
+    with the hash of the committed line carrying 1 or 1398."""
+    name = f"positive/{vector}"
+    code, report = run(name, capsys, "--now", now_for(name))
+    assert code == 4
+    assert report["failures"] == []
+    assert 7 in report["checks_passed"]
+    second = records_of(name)[2]
+    assert (second["type"], second["reason"]) == ("boot", "R_BOOT_TRUNCATED")
+    assert second["oracle_ref"] == line_hash(count, BOOT_CONFIG.read_bytes().removesuffix(b"\n"))

@@ -284,7 +284,7 @@ footer { margin-top: 28px; padding-top: 8px; border-top: 2px solid var(--line); 
 <tbody>
 <tr><td>M0</td><td>The contract: spec, schema, test vectors, CI.</td><td class="built">Done</td></tr>
 <tr><td>M1</td><td>Records, signing, the log, receipts, consumer rules 1 to 7, verifier checks 1 to 5, a stub gate and consumer, the demo.</td><td class="built">Done</td></tr>
-<tr><td>M2</td><td>Done: checks 6, 7 and 9, heartbeats, key rotation, a log split across files. Left: the gate checking its own log at start, a benchmark, a restart test.</td><td class="part">In progress</td></tr>
+<tr><td>M2</td><td>Done: checks 6, 7 and 9, heartbeats, key rotation, a log split across files, the gate checking the end of its own log at start. Left: a benchmark, a restart test.</td><td class="part">In progress</td></tr>
 <tr><td>M3</td><td>Anchors. A signer that keeps the key in HashiCorp Vault.</td><td class="plan">Not started</td></tr>
 <tr><td>M4</td><td>The consumer's action log, and reconciliation.</td><td class="plan">Not started</td></tr>
 <tr><td>M5</td><td>A test kit: run a system under load, break parts on a schedule, judge the run by reading the log.</td><td class="plan">Not started</td></tr>
@@ -374,7 +374,7 @@ footer { margin-top: 28px; padding-top: 8px; border-top: 2px solid var(--line); 
 <tr id="inv-I6"><td>I6</td><td>Anchors are frequent, never disagree, and bound the gate's timestamps.</td><td>Anchors</td><td class="plan">Not built (M3)</td></tr>
 <tr id="inv-I7"><td>I7</td><td>A test run is judged by reading the log, and an action with no approval in the log fails it.</td><td>Reconciliation</td><td class="plan">Not built (M4, M5)</td></tr>
 <tr id="inv-I8"><td>I8</td><td>No field can hold free text.</td><td>Strict parse</td><td class="built">Built</td></tr>
-<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>Verifier</td><td class="plan">Not built (next in queue)</td></tr>
+<tr id="inv-I9"><td>I9</td><td>The gate verifies the end of its own log when it starts, and refuses to start on a bad one.</td><td>Verifier</td><td class="built">Built</td></tr>
 <tr id="inv-I10"><td>I10</td><td>The stub gate cannot approve without writing to the log.</td><td>Oracle check</td><td class="built">Built</td></tr>
 <tr id="inv-I11"><td>I11</td><td>A signature made for one purpose never verifies for another.</td><td>Sign</td><td class="built">Built</td></tr>
 <tr id="inv-I12"><td>I12</td><td>The in-memory signer refuses to run outside development.</td><td>Sign</td><td class="built">Built</td></tr>

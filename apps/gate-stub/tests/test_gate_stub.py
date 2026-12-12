@@ -340,8 +340,10 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
     error: type[Exception],
 ) -> None:
     """Missing, lacking the gate's own reasons, lacking only `R_HEARTBEAT` (issue #71), or
-    malformed: each raises its own error, and no log file and no keyring are left behind.
-    Does not accept one case's error for another."""
+    malformed: each raises its own error and no log file is left behind. A file `Reasons`
+    refuses leaves no keyring either; one the log refuses leaves the keyring written for
+    it, which names a key nothing was signed with. Does not accept one case's error for
+    another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     reasons_path = tmp_path / "reasons.txt"
@@ -357,15 +359,16 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
         )
     assert type(caught.value) is error
     assert not list((tmp_path / "log").iterdir())
-    assert not (tmp_path / "keyring.json").exists()
+    assert (tmp_path / "keyring.json").exists() == (error is LogUnavailable)
 
 
-def test_no_keyring_is_written_for_a_log_that_did_not_boot(
+def test_the_keyring_is_written_before_the_log_opens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A directory the log cannot use is `LogUnavailable` and leaves no keyring behind."""
+    """`Log` reads the keyring when it opens (I9), so the stub writes it first. A directory
+    the log cannot use is `LogUnavailable`, and the keyring written for it loads."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
-    with pytest.raises(LogUnavailable):
+    with pytest.raises(LogUnavailable, match="cannot read the log directory"):
         open_gate(
             tmp_path / "missing",
             tmp_path / "keyring.json",
@@ -373,7 +376,24 @@ def test_no_keyring_is_written_for_a_log_that_did_not_boot(
             tmp_path / "oracle.json",
             REASONS,
         )
-    assert not (tmp_path / "keyring.json").exists()
+    Keyring.load(tmp_path / "keyring.json")
+
+
+def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keyring path is in a directory that does not exist: no keyring, and no log file."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    with pytest.raises(FileNotFoundError):
+        open_gate(
+            tmp_path / "log",
+            tmp_path / "missing" / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
+        )
+    assert not list((tmp_path / "log").iterdir())
 
 
 def _decided(gate: Gate, body: bytes) -> tuple[str, str, str, str]:
