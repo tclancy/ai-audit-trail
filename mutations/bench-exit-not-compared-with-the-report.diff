@@ -1,13 +1,13 @@
 diff --git a/tools/benchmark.py b/tools/benchmark.py
-index d50e26f..0110dec 100644
+index db5b133..edee52f 100644
 --- a/tools/benchmark.py
 +++ b/tools/benchmark.py
-@@ -100,8 +100,6 @@ def problem_with(returncode: int, stdout: bytes, records: int) -> str | None:
-     wanted = ("exit", "failures", "first_failing_check", "prefix_unverified", "records")
-     if any(name not in report for name in wanted):
-         return "the verifier's report lacks a field"
+@@ -163,8 +163,6 @@ def problem_with(returncode: int, stdout: bytes, records: int) -> str | None:
+         return "the verifier's report is not one JSON object"
+     if type(report.get("exit")) is not int:
+         return "the verifier's report has no integer exit"
 -    if returncode != report["exit"]:
 -        return f"the verifier exited {returncode} and its report says {report['exit']}"
      if returncode not in SOUND_EXITS:
          return f"the verifier exited {returncode}; {_failure_named(report)}"
-     if report["failures"] != [] or report["first_failing_check"] is not None:
+     if any(name not in report for name in _FIELDS):

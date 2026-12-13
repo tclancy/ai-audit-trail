@@ -1,0 +1,12 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..8c0d213 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -198,7 +198,6 @@ def _every_check_accounted_for(report: dict[str, Any]) -> bool:
+         run == passed
+         and all(type(check) is int for check in named)
+         and sorted(named) == ALL_CHECKS
+-        and all(check in MAY_BE_UNBUILT for check in unbuilt)
+     )
+ 
+ 

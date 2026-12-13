@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..9c479ab 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -101,8 +101,6 @@ def _runner_name(text: str) -> str:
+     summary, so it holds no space, newline or markup. Does not check that such a runner
+     exists.
+     """
+-    if _RUNNER.fullmatch(text) is None:
+-        raise argparse.ArgumentTypeError("not a runner name")
+     return text
+ 
+ 
