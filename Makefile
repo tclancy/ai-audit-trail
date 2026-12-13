@@ -1,5 +1,5 @@
 # Targets expect .venv/bin first on PATH, created by `uv sync` (see README).
-.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton scenes demo vectors vectors-test bench
+.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton scenes restart demo vectors vectors-test bench
 
 check: hooks-installed lint types docs test grep mutations
 
@@ -99,14 +99,28 @@ bench: $(BENCH_DIR)/vector.now
 # run the consumer's scenario once, then the verifier over the log; the verifier's verdict
 # is the exit code. Volumes are removed afterwards so every run starts from genesis with a
 # freshly drawn dev key. `run --no-deps`: without it compose recreates the (already healthy)
-# gate for the dependency, which boots a second gate under a second key and the first
-# boot line no longer verifies against the keyring on the volume.
+# gate for the dependency, which is a second boot record the verifier step does not expect.
 COMPOSE = docker compose -f deploy/compose.yml
 skeleton:
 	$(COMPOSE) down --volumes --remove-orphans
 	$(COMPOSE) up --build --detach --wait gate-stub \
 	  && $(COMPOSE) run --rm --no-deps consumer-stub \
 	  && $(COMPOSE) run --rm --no-deps verifier; rc=$$?; \
+	  $(COMPOSE) down --volumes; exit $$rc
+
+# M2 done check (PLAN.md), the fast restart: the skeleton's gate and scenario, then the
+# gate is killed with SIGKILL and started again on the same volumes and must be healthy
+# within 10 s of the kill (deploy/restart-gate.sh), the scenario runs once more against
+# the restarted gate under the unchanged keyring, and the verifier must find no failing
+# check in a log of two boot records and two decisions. The first step that fails is the
+# exit code.
+restart:
+	$(COMPOSE) down --volumes --remove-orphans
+	$(COMPOSE) up --build --detach --wait gate-stub \
+	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+	  && sh deploy/restart-gate.sh \
+	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+	  && $(COMPOSE) run --rm --no-deps verifier sh /app/deploy/skeleton-verify.sh 2 2; rc=$$?; \
 	  $(COMPOSE) down --volumes; exit $$rc
 
 # M1 demo, five scenes (demo/demo.sh). The gate boots with no oracle file; then each step
