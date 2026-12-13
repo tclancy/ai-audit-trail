@@ -21,7 +21,7 @@ Each vector directory holds:
   - `vector.expect` (negative) — `check=<N> exit=2`, where N is the **first** check in SPEC §5 order that fails. Some negatives would also fail later checks.
 - the `anchor` vector also holds `submission.json` (anchor domain, signed by `gate-test-1`) and `anchors/test/<seq:016d>.json`, the sink receipt (anchor-receipt domain, signed by `sink-test-1`), laid out as the sink's object keys (SPEC §3.7).
 
-At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1), `boot-config.txt` (the one configuration line every vector's `boot` records hash, except the `boot-config-mismatch` vector's; pass it as `--boot-config`) and this file. The reasons file is `spec/reasons.txt`.
+At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1), `boot-config.txt` (the one configuration line every vector's `boot` records hash, except the `boot-config-mismatch` vector's and the second `boot` record of each `boot-truncated-*` and `boot-count-not-zero` vector, which hashes the same line with another `truncated_bytes` count; pass it as `--boot-config`) and this file. The reasons file is `spec/reasons.txt`.
 
 ## Byte rules
 

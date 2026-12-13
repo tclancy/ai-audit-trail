@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+index 2e85ce0..18c10a0 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
++++ b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+@@ -23,7 +23,7 @@ from audittrail_verify.canonical import MAX_LINE_BYTES
+ _POSITIVE = r"([1-9][0-9]{0,15})"
+ _LINE = re.compile(
+     rf"heartbeat_s={_POSITIVE};anchor_max_s={_POSITIVE};anchor_every={_POSITIVE};"
+-    r"truncated_bytes=0\n",
++    r"truncated_bytes=(?:0|[1-9][0-9]{0,15})\n",
+     re.ASCII,
+ )
+ _INT_LIMIT = 2**53

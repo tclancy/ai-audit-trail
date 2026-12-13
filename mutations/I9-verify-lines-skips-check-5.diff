@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 84afa25..dfaea6c 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -120,8 +120,6 @@ def verify_lines(raw_lines: list[bytes], keyring: Keyring) -> Failure | None:
+         failure = _check_3_seq(lines, records)
+     if failure is None:
+         failure = _check_4_prev(lines, records)
+-    if failure is None:
+-        failure = _check_5_signatures(lines, records, keyring)
+     return failure
+ 
+ 

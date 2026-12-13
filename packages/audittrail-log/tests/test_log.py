@@ -10,6 +10,7 @@ import base64
 import copy
 import dataclasses
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import typing
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,6 +32,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 SPEC = Path(__file__).resolve().parents[3] / "spec"
 REASONS = SPEC / "reasons.txt"
+KEYRING = SPEC / "vectors" / "keyring.json"
+"""The shared keyring: gate-test-1 from seq 0 with no end, and no gate-test-2."""
 GATE = "spiffe://test.local/gate"
 TEMPLATE = "sha256:" + hashlib.sha256(b"test-template-v1").hexdigest()
 POLICY = "sha256:" + hashlib.sha256(b"test-policy-v1").hexdigest()
@@ -81,13 +85,14 @@ def signer(monkeypatch: pytest.MonkeyPatch) -> SoftwareSigner:
     return SoftwareSigner("gate-test-1", seed("gate-test-1"))
 
 
-def open_log(log_dir: Path, signer: SoftwareSigner) -> Log:
-    """A Log on `log_dir` with the vectors' synthetic identity values."""
+def open_log(log_dir: Path, signer: SoftwareSigner, keyring: Path = KEYRING) -> Log:
+    """A Log on `log_dir` with the vectors' synthetic identity values, under `keyring`."""
     return Log(
         log_dir,
         "test",
         signer,
         reasons=Reasons.load(REASONS),
+        keyring_path=keyring,
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -254,20 +259,6 @@ def test_init_refuses_a_log_whose_last_line_is_not_a_record(
     """A file that does not end in a parseable record is never re-genesised or extended."""
     f = tmp_path / "test.0000000000000000.jsonl"
     f.write_bytes(tail)
-    before = f.read_bytes()
-    with pytest.raises(LogUnavailable):
-        open_log(tmp_path, signer)
-    assert f.read_bytes() == before
-
-
-def test_init_refuses_a_torn_last_line_even_after_a_good_one(
-    tmp_path: Path, signer: SoftwareSigner
-) -> None:
-    """A good genesis followed by a partial line is not extended; M2 adds the discard rule."""
-    open_log(tmp_path, signer)
-    f = tmp_path / "test.0000000000000000.jsonl"
-    with f.open("ab") as fh:
-        fh.write(b'{"partial":')
     before = f.read_bytes()
     with pytest.raises(LogUnavailable):
         open_log(tmp_path, signer)
@@ -457,6 +448,7 @@ def test_the_reasons_are_asked_for_before_anything_else_can_fail(
             "test",
             signer,
             reasons=Reasons.from_bytes(reasons_file(1, codes)),
+            keyring_path=KEYRING,
             actor="not an actor",
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -501,6 +493,7 @@ def log_with(tmp_path: Path, signer: object, file: bytes) -> Log:
         "test",
         signer,  # type: ignore[arg-type]
         reasons=Reasons.from_bytes(file),
+        keyring_path=KEYRING,
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -547,6 +540,7 @@ def test_log_init_refuses_reasons_of_the_wrong_type(tmp_path: Path, signer: Soft
             "test",
             signer,
             reasons=REASONS,  # type: ignore[arg-type]
+            keyring_path=KEYRING,
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -595,6 +589,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             "test",
             signer,
             reasons=Reasons.load(REASONS),
+            keyring_path=KEYRING,
             actor="not a spiffe id",
             template_hash=TEMPLATE,
             model_id="m",
@@ -606,6 +601,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             "Test Log",
             signer,
             reasons=Reasons.load(REASONS),
+            keyring_path=KEYRING,
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="m",
@@ -656,6 +652,7 @@ def test_a_failing_signer_is_log_unavailable_at_genesis_and_at_record(
             "test",
             FailingSigner(),
             reasons=Reasons.load(REASONS),
+            keyring_path=KEYRING,
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -928,6 +925,7 @@ def test_a_misbehaving_signer_is_log_unavailable_at_genesis(
             "test",
             make_signer(),
             reasons=Reasons.load(REASONS),
+            keyring_path=KEYRING,
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -1222,6 +1220,7 @@ def open_log_with(log_dir: Path, signer: SoftwareSigner, **cadence: object) -> L
         "test",
         signer,
         reasons=Reasons.load(REASONS),
+        keyring_path=KEYRING,
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -1559,6 +1558,35 @@ class Cart:
         return b'{"account":"acct-0001","amount":100}'
 
 
+@pytest.fixture
+def keyrings(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """An empty directory for keyring files, apart from any log directory."""
+    return tmp_path_factory.mktemp("keyrings")
+
+
+def write_keyring(directory: Path, change: typing.Callable[[dict[str, typing.Any]], None]) -> Path:
+    """Write the rotation vector's keyring with one change made to it; return the file.
+
+    The public keys are the committed ones. `change` edits the parsed keyring in place.
+    """
+    ring = json.loads((ROTATION_VECTOR / "keyring.json").read_text(encoding="ascii"))
+    change(ring)
+    path = directory / "keyring.json"
+    path.write_bytes(canonical_bytes(ring) + b"\n")
+    return path
+
+
+def keyring_retiring_at(directory: Path, seq: int) -> Path:
+    """A keyring that ends gate-test-1's window at `seq` and starts gate-test-2's at the next."""
+
+    def move(ring: dict[str, typing.Any]) -> None:
+        """Set the two gate windows around `seq`."""
+        ring["keys"][0]["valid_to_seq"] = seq
+        ring["keys"][1]["valid_from_seq"] = seq + 1
+
+    return write_keyring(directory, move)
+
+
 def rotated_log(log_dir: Path, signer: SoftwareSigner, next_signer: SoftwareSigner) -> Log:
     """A Log holding the rotation vector's own sequence: boot, decision, rotation, decision."""
     log = open_log(log_dir, signer)
@@ -1893,27 +1921,29 @@ def test_a_log_reopens_under_the_new_key_and_not_under_the_retired_one(
     old signer is refused and writes nothing; a restart with the new one writes its boot."""
     rotated_log(tmp_path, signer, next_signer)
     before = lines_of(tmp_path)
+    keyring = ROTATION_VECTOR / "keyring.json"
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
-        open_log(tmp_path, signer)
+        open_log(tmp_path, signer, keyring)
     assert lines_of(tmp_path) == before
-    open_log(tmp_path, next_signer)
+    open_log(tmp_path, next_signer, keyring)
     boot = records_of(tmp_path)[-1]
     assert (boot.type, boot.kid, boot.seq) == ("boot", "gate-test-2", len(before))
     assert_signed(boot)
 
 
 def test_a_log_whose_head_is_a_rotation_reopens_only_under_the_key_it_names(
-    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, keyrings: Path
 ) -> None:
     """The rotation record is the head and is signed by the old key; the current key is the
     one its `cart_hash` names. The old signer is refused and the named one is accepted."""
     open_log(tmp_path, signer).rotate_key(next_signer)
     before = lines_of(tmp_path)
     assert Record.from_line(before[-1]).type == "rotation"
+    keyring = keyring_retiring_at(keyrings, 1)
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
-        open_log(tmp_path, signer)
+        open_log(tmp_path, signer, keyring)
     assert lines_of(tmp_path) == before
-    assert open_log(tmp_path, next_signer).record(approve()).entry.kid == "gate-test-2"
+    assert open_log(tmp_path, next_signer, keyring).record(approve()).entry.kid == "gate-test-2"
     for record in records_of(tmp_path):
         assert_signed(record)
 
@@ -2061,6 +2091,7 @@ def test_a_rotation_whose_fsync_raises_is_on_disk_and_this_writer_stops(
     signer: SoftwareSigner,
     next_signer: SoftwareSigner,
     monkeypatch: pytest.MonkeyPatch,
+    keyrings: Path,
 ) -> None:
     """The line is written and `fsync` raises: no receipt, and the rotation is the head.
 
@@ -2086,10 +2117,11 @@ def test_a_rotation_whose_fsync_raises_is_on_disk_and_this_writer_stops(
     before = lines_of(tmp_path)
     with pytest.raises(LogUnavailable, match="not the one this writer last wrote"):
         log.record(approve())
+    keyring = keyring_retiring_at(keyrings, head.seq)
     with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
-        open_log(tmp_path, signer)
+        open_log(tmp_path, signer, keyring)
     assert lines_of(tmp_path) == before
-    assert open_log(tmp_path, next_signer).record(approve()).entry.kid == "gate-test-2"
+    assert open_log(tmp_path, next_signer, keyring).record(approve()).entry.kid == "gate-test-2"
 
 
 # --- log files (SPEC §3.6) -------------------------------------------------------
@@ -2335,7 +2367,7 @@ def test_a_log_reopens_on_its_newest_file(
     for name in kept:
         shutil.copy(TWO_FILES_VECTOR / name, tmp_path / name)
     before = files_of(tmp_path)
-    log = open_log(tmp_path, next_signer)
+    log = open_log(tmp_path, next_signer, TWO_FILES_VECTOR / "keyring.json")
     after = files_of(tmp_path)
     assert sorted(after) == kept
     last_line = before[FOURTH_SEQ_FILE].removesuffix(b"\n")
@@ -2745,3 +2777,976 @@ def test_a_listing_that_comes_back_empty_stops_an_open_writer(
         with pytest.raises(LogUnavailable, match="not the log's newest file"):
             log.record(approve())
     assert files_of(tmp_path) == before
+
+
+# --- boot self-check (I9, SPEC §4, issue #82) ---------------------------------------
+
+
+def config_hash(truncated_bytes: int, heartbeat_s: int = 60) -> str:
+    """SPEC §3.4, written out here: the `oracle_ref` of a boot that cut off that many bytes."""
+    line = (
+        f"heartbeat_s={heartbeat_s};anchor_max_s=900;anchor_every=1000;"
+        f"truncated_bytes={truncated_bytes}"
+    )
+    return "sha256:" + hashlib.sha256(line.encode("ascii")).hexdigest()
+
+
+def three_records(log_dir: Path, signer: SoftwareSigner) -> bytes:
+    """Write a boot and two decisions under the shared keyring; return the file's bytes."""
+    log = open_log(log_dir, signer)
+    log.record(approve())
+    log.record(approve())
+    return (log_dir / FIRST_FILE).read_bytes()
+
+
+def last_line_of(whole: bytes) -> bytes:
+    """The last line of a file that ends with a newline, without the newline."""
+    return whole.removesuffix(b"\n").split(b"\n")[-1]
+
+
+def hash_of(line: bytes) -> str:
+    """SPEC §3.2: `sha256:<hex>` of a line without its newline."""
+    return "sha256:" + hashlib.sha256(line).hexdigest()
+
+
+TORN: dict[str, typing.Callable[[bytes], bytes]] = {
+    "one-byte": lambda line: line[:1],
+    "half-a-line": lambda line: line[: len(line) // 2],
+    "all-but-the-closing-brace": lambda line: line[:-1],
+    "a-line-and-one-byte-more": lambda line: line + b"{",
+    "not-json": lambda line: b"garbage",
+    "not-ascii": lambda line: b"\xff\x00\x80",
+    "as-long-as-a-record-can-be": lambda line: b"x" * 1398,
+}
+"""What a torn write can leave after the last newline, each made from the log's last line."""
+
+
+@pytest.mark.parametrize("name", sorted(TORN))
+def test_a_torn_fragment_is_cut_off_and_the_boot_record_carries_the_count(
+    tmp_path: Path, signer: SoftwareSigner, name: str
+) -> None:
+    """Bytes after the last newline that fail the strict parse are removed, nothing else is,
+    and the boot record that follows is `R_BOOT_TRUNCATED` with the number of bytes in the
+    line it hashes. It chains to the last complete line."""
+    whole = three_records(tmp_path, signer)
+    fragment = TORN[name](last_line_of(whole))
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + fragment)
+    open_log(tmp_path, signer)
+    after = f.read_bytes()
+    assert after.startswith(whole)
+    added = after.removeprefix(whole)
+    assert added.count(b"\n") == 1
+    assert added.endswith(b"\n")
+    boot = Record.from_line(added.removesuffix(b"\n"))
+    last_hash = hash_of(last_line_of(whole))
+    assert (boot.type, boot.seq, boot.prev, boot.cart_hash) == ("boot", 3, last_hash, last_hash)
+    assert (boot.reason, boot.oracle_ref) == ("R_BOOT_TRUNCATED", config_hash(len(fragment)))
+    assert_signed(boot)
+
+
+def test_a_truncated_boot_matches_the_committed_vector_field_for_field(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The `boot-truncated` vector's second boot record cut one byte off. A boot this
+    library writes after one torn byte equals it in every field a writer does not draw."""
+    vector = SPEC / "vectors" / "positive" / "boot-truncated" / FIRST_FILE
+    expected = [Record.from_line(line) for line in vector.read_bytes().splitlines()]
+    assert [r.type for r in expected] == ["boot", "decision", "boot", "decision"]
+    open_log(tmp_path, signer).record(approve())
+    with (tmp_path / FIRST_FILE).open("ab") as fh:
+        fh.write(b"{")
+    open_log(tmp_path, signer)
+    written = dataclasses.asdict(records_of(tmp_path)[2])
+    wanted = dataclasses.asdict(expected[2])
+    assert wanted["reason"] == "R_BOOT_TRUNCATED"
+    assert set(written) == set(wanted)
+    for name in set(wanted) - SET_PER_WRITE - {"cart_hash"}:
+        assert written[name] == wanted[name], name
+
+
+def test_a_boot_that_cut_nothing_off_is_r_boot_with_a_count_of_zero(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A file that ends with a newline loses nothing. The count belongs to one boot: the
+    boot after a truncated one is `R_BOOT` again."""
+    whole = three_records(tmp_path, signer)
+    open_log(tmp_path, signer)
+    boot = records_of(tmp_path)[-1]
+    assert (boot.reason, boot.oracle_ref) == ("R_BOOT", config_hash(0))
+    f = tmp_path / FIRST_FILE
+    assert f.read_bytes().startswith(whole)
+    with f.open("ab") as fh:
+        fh.write(b'{"partial":')
+    open_log(tmp_path, signer)
+    open_log(tmp_path, signer)
+    assert [(r.reason, r.oracle_ref) for r in records_of(tmp_path)[-2:]] == [
+        ("R_BOOT_TRUNCATED", config_hash(11)),
+        ("R_BOOT", config_hash(0)),
+    ]
+
+
+def test_a_truncated_boot_hashes_the_cadence_this_log_was_opened_with(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The line a truncated boot hashes is this log's own configuration line, not a default."""
+    open_log_with(tmp_path, signer, heartbeat_s=30)
+    with (tmp_path / FIRST_FILE).open("ab") as fh:
+        fh.write(b"seven..")
+    open_log_with(tmp_path, signer, heartbeat_s=30)
+    boot = records_of(tmp_path)[-1]
+    assert (boot.reason, boot.oracle_ref) == ("R_BOOT_TRUNCATED", config_hash(7, heartbeat_s=30))
+
+
+def test_the_verifier_accepts_a_log_with_a_truncated_boot(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Issue #82, option A: the verifier, given the configuration line with its count of 0,
+    passes a log whose second boot cut off a fragment as long as a record can be."""
+    from audittrail_verify.bootconfig import load_boot_config
+    from audittrail_verify.checks import verify
+    from audittrail_verify.keyring import load_keyring
+    from audittrail_verify.reasons import load_reasons
+
+    whole = three_records(tmp_path, signer)
+    (tmp_path / FIRST_FILE).write_bytes(whole + b"x" * 1398)
+    open_log(tmp_path, signer).record(approve())
+    report = verify(
+        sorted(tmp_path.glob("*.jsonl")),
+        load_keyring(KEYRING),
+        load_reasons(REASONS),
+        load_boot_config(SPEC / "vectors" / "boot-config.txt"),
+        datetime.fromisoformat(records_of(tmp_path)[-1].ts),
+    )
+    assert report["failures"] == []
+    assert report["records"] == 5
+    assert 7 in report["checks_passed"]
+    assert records_of(tmp_path)[3].reason == "R_BOOT_TRUNCATED"
+
+
+def test_a_fragment_longer_than_any_record_is_not_cut_off(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """One byte over the longest record line is not what one torn write leaves: the log does
+    not open and the file is unchanged (issue #82)."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + b"x" * 1399)
+    with pytest.raises(LogUnavailable, match="more bytes follow the last line"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == whole + b"x" * 1399
+
+
+PARSING: dict[str, typing.Callable[[bytes], bytes]] = {
+    "a-whole-record": lambda line: line,
+    "an-empty-object": lambda line: b"{}",
+    "an-object-that-is-no-record": lambda line: b'{"v":1}',
+}
+"""Bytes after the last newline that pass the strict parse, so no torn write left them."""
+
+
+@pytest.mark.parametrize("name", sorted(PARSING))
+def test_a_fragment_that_parses_is_not_cut_off(
+    tmp_path: Path, signer: SoftwareSigner, name: str
+) -> None:
+    """SPEC §4 discards a trailing line that lacks its newline and fails the strict parse.
+    One that parses, a complete signed record included, stops the log and stays on disk."""
+    whole = three_records(tmp_path, signer)
+    damaged = whole + PARSING[name](last_line_of(whole))
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(damaged)
+    with pytest.raises(LogUnavailable, match="they are not a torn write"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == damaged
+
+
+def test_a_complete_last_record_that_only_lacks_its_newline_stops_the_log(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The file as written, less its final byte: the last record is whole and unterminated."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole[:-1])
+    with pytest.raises(LogUnavailable, match="they are not a torn write"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == whole[:-1]
+
+
+def swapped(data: bytes, old: bytes, new: bytes) -> bytes:
+    """`data` with its one occurrence of `old` replaced by `new`."""
+    assert data.count(old) == 1
+    return data.replace(old, new)
+
+
+def with_line(whole: bytes, index: int, change: typing.Callable[[bytes], list[bytes]]) -> bytes:
+    """`whole` with the line at `index` replaced by the lines `change` makes of it."""
+    lines = whole.removesuffix(b"\n").split(b"\n")
+    lines[index : index + 1] = change(lines[index])
+    return b"".join(line + b"\n" for line in lines)
+
+
+def other_canary(line: bytes) -> list[bytes]:
+    """The decision line with another `canary`: canonical, a record, and its signature broken."""
+    return [swapped(line, b'"canary":"pass"', b'"canary":"fail"')]
+
+
+TAMPERED: dict[str, tuple[int, typing.Callable[[bytes], bytes]]] = {
+    "last-line-edited": (5, lambda whole: with_line(whole, 2, other_canary)),
+    "earlier-line-edited": (4, lambda whole: with_line(whole, 1, other_canary)),
+    "line-removed": (3, lambda whole: with_line(whole, 1, lambda line: [])),
+    "line-not-a-record": (2, lambda whole: with_line(whole, 1, lambda line: [b'{"v":1}'])),
+    "line-not-json": (1, lambda whole: with_line(whole, 1, lambda line: [b"not json"])),
+    "last-line-not-json": (1, lambda whole: with_line(whole, 2, lambda line: [b"not json"])),
+    "first-line-doubled": (3, lambda whole: with_line(whole, 0, lambda line: [line, line])),
+}
+"""Damage to a three-record file that leaves every line newline-terminated, by the check that
+finds it. The first is a last line the library's own parser accepts."""
+
+
+@pytest.mark.parametrize("name", sorted(TAMPERED))
+def test_a_log_whose_last_lines_do_not_verify_is_not_opened(
+    tmp_path: Path, signer: SoftwareSigner, name: str
+) -> None:
+    """I9: the last lines must pass the verifier's checks 1 to 5 before a boot record is
+    written. Each kind of damage raises, names its check, and leaves the file as it was."""
+    check, damage = TAMPERED[name]
+    damaged = damage(three_records(tmp_path, signer))
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(damaged)
+    with pytest.raises(LogUnavailable, match=f"boot self-check failed at check {check},"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == damaged
+
+
+def all_seqs_for_gate_test_1(ring: dict[str, typing.Any]) -> None:
+    """Leave gate-test-1 open-ended, as in the shared keyring, and gate-test-2 far away."""
+    ring["keys"][0]["valid_to_seq"] = None
+    ring["keys"][1]["valid_from_seq"] = 2**52
+
+
+def window_ended(ring: dict[str, typing.Any]) -> None:
+    """End gate-test-1's window at seq 1, before the log's third record."""
+    ring["keys"][0]["valid_to_seq"] = 1
+
+
+def another_log(ring: dict[str, typing.Any]) -> None:
+    """The right key and window, for a log with another `log_id`."""
+    all_seqs_for_gate_test_1(ring)
+    ring["log_id"] = "other"
+
+
+def another_key(ring: dict[str, typing.Any]) -> None:
+    """The right windows, with each gate kid given the other's public key."""
+    all_seqs_for_gate_test_1(ring)
+    first, second = ring["keys"][0], ring["keys"][1]
+    first["pub"], second["pub"] = second["pub"], first["pub"]
+
+
+def kid_not_listed(ring: dict[str, typing.Any]) -> None:
+    """The right key and window under a `kid` the log's records do not carry."""
+    all_seqs_for_gate_test_1(ring)
+    ring["keys"][0]["kid"] = "gate-test-9"
+
+
+def not_a_gate_key(ring: dict[str, typing.Any]) -> None:
+    """The right key, window and `kid`, listed as a sink's key."""
+    all_seqs_for_gate_test_1(ring)
+    ring["keys"][0]["role"] = "sink"
+
+
+WRONG_KEYRINGS: dict[str, typing.Callable[[dict[str, typing.Any]], None]] = {
+    "window-ended": window_ended,
+    "another-log": another_log,
+    "another-key": another_key,
+    "kid-not-listed": kid_not_listed,
+    "not-a-gate-key": not_a_gate_key,
+}
+"""Well-formed keyrings under which a log gate-test-1 wrote from seq 0 does not verify."""
+
+
+def test_the_keyring_the_wrong_ones_are_made_from_opens_the_log(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path
+) -> None:
+    """The control for the test below: the same keyring with only the windows moved opens
+    the log, so each wrong keyring is refused for the one thing changed in it."""
+    three_records(tmp_path, signer)
+    open_log(tmp_path, signer, write_keyring(keyrings, all_seqs_for_gate_test_1))
+    assert records_of(tmp_path)[-1].type == "boot"
+    assert len(lines_of(tmp_path)) == 4
+
+
+@pytest.mark.parametrize("name", sorted(WRONG_KEYRINGS))
+def test_a_log_is_not_opened_under_a_keyring_that_does_not_verify_it(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path, name: str
+) -> None:
+    """I9, wrong keyring: check 5 fails, the open raises and the file is unchanged."""
+    whole = three_records(tmp_path, signer)
+    keyring = write_keyring(keyrings, WRONG_KEYRINGS[name])
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_log(tmp_path, signer, keyring)
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+
+
+def unusable_keyrings(directory: Path) -> dict[str, Path]:
+    """Paths that hold no SPEC §3.8 keyring, each for its own reason."""
+    empty, loose, folder = directory / "empty.json", directory / "loose.json", directory / "dir"
+    empty.write_bytes(b"")
+    loose.write_bytes(KEYRING.read_bytes().replace(b'"v":1', b'"v": 1'))
+    folder.mkdir()
+    return {
+        "missing": directory / "missing.json",
+        "empty": empty,
+        "not-canonical": loose,
+        "a-directory": folder,
+        "nul-in-path": directory / "a\x00b.json",
+    }
+
+
+UNUSABLE = ["missing", "empty", "not-canonical", "a-directory", "nul-in-path"]
+
+
+def test_every_unusable_keyring_is_tried(keyrings: Path) -> None:
+    """The names the test below runs over are all the cases `unusable_keyrings` makes."""
+    assert sorted(unusable_keyrings(keyrings)) == sorted(UNUSABLE)
+
+
+@pytest.mark.parametrize("name", UNUSABLE)
+def test_no_log_opens_without_a_keyring_that_loads(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path, name: str
+) -> None:
+    """The keyring is read on every opening, genesis included: one that does not load is
+    `LogUnavailable`, no file is created at genesis and an existing log is not written to."""
+    keyring = unusable_keyrings(keyrings)[name]
+    fresh, existing = tmp_path / "fresh", tmp_path / "existing"
+    fresh.mkdir()
+    existing.mkdir()
+    whole = three_records(existing, signer)
+    for log_dir in (fresh, existing):
+        with pytest.raises(LogUnavailable, match="cannot load the keyring"):
+            open_log(log_dir, signer, keyring)
+    assert list(fresh.iterdir()) == []
+    assert files_of(existing) == {FIRST_FILE: whole}
+
+
+def test_the_boot_self_check_covers_a_thousand_lines() -> None:
+    """SPEC §4's `N`, pinned so a change to it is a change someone made on purpose."""
+    import audittrail.log as log_module
+
+    assert log_module.BOOT_VERIFY_LINES == 1000
+
+
+class VerifierSpy:
+    """Stands in for `verify_lines`: keeps what it was given and passes it to the real one."""
+
+    def __init__(self) -> None:
+        """Start with no call recorded."""
+        self.calls: list[tuple[list[bytes], object]] = []
+
+    def __call__(self, lines: list[bytes], keyring: object) -> object:
+        """Record the lines and the keyring, then return the verifier's own answer."""
+        from audittrail_verify.checks import verify_lines
+
+        self.calls.append((list(lines), keyring))
+        return verify_lines(lines, keyring)  # type: ignore[arg-type]
+
+
+def twelve_records(log_dir: Path, signer: SoftwareSigner) -> bytes:
+    """Write a boot and eleven decisions; return the file's bytes."""
+    log = open_log(log_dir, signer)
+    for _ in range(11):
+        log.record(approve())
+    return (log_dir / FIRST_FILE).read_bytes()
+
+
+def test_the_verifier_is_given_exactly_the_last_lines_and_the_keyring_file_as_loaded(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the count set to 3 and a file several times longer than what is read from its
+    end: the verifier gets the last three whole lines, in order, and the keyring the
+    verifier's own loader made of the file."""
+    import audittrail.log as log_module
+    from audittrail_verify.keyring import load_keyring
+
+    whole = twelve_records(tmp_path, signer)
+    assert len(whole) > 2 * 4 * 1399
+    spy = VerifierSpy()
+    monkeypatch.setattr(log_module, "BOOT_VERIFY_LINES", 3)
+    monkeypatch.setattr(log_module, "verify_lines", spy)
+    open_log(tmp_path, signer)
+    [(lines, keyring), (written, written_under)] = spy.calls
+    assert lines == whole.removesuffix(b"\n").split(b"\n")[-3:]
+    assert keyring == load_keyring(KEYRING)
+    assert written == lines_of(tmp_path)[-2:]
+    assert written_under == keyring
+
+
+def test_lines_before_the_last_ones_are_not_checked_and_the_last_ones_are(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit of the boot self-check, stated as a test: with the count at 3, damage to
+    the fourth line from the end opens the log and the same damage to the third does not.
+    The whole log is the verifier's to check."""
+    import audittrail.log as log_module
+
+    whole = twelve_records(tmp_path, signer)
+    monkeypatch.setattr(log_module, "BOOT_VERIFY_LINES", 3)
+    f = tmp_path / FIRST_FILE
+    inside = with_line(whole, 9, other_canary)
+    f.write_bytes(inside)
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 4, line 2 of the"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == inside
+    f.write_bytes(with_line(whole, 7, other_canary))
+    open_log(tmp_path, signer)
+    assert records_of(tmp_path)[-1].type == "boot"
+
+
+def test_the_last_lines_are_read_whole_when_every_line_is_as_long_as_can_be(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is read from the end of the file is one line longer than the lines to check, so
+    a torn fragment of full length pushes none of them out. Here the longest line the file
+    holds stands for the longest a record can be, and the monotonic clock is set so that
+    the last three lines are all that long: one byte less read would lose one of them."""
+    import audittrail.log as log_module
+
+    ticks = itertools.chain([0], itertools.count(10**9))
+    with monkeypatch.context() as patched:
+        patched.setattr(time, "monotonic_ns", lambda: next(ticks))
+        log = open_log(tmp_path, signer)
+        for _ in range(12):
+            log.record(approve())
+    whole = (tmp_path / FIRST_FILE).read_bytes()
+    lines = whole.removesuffix(b"\n").split(b"\n")
+    longest = max(len(line) for line in lines)
+    assert [len(line) for line in lines[-3:]] == [longest] * 3
+    spy = VerifierSpy()
+    monkeypatch.setattr(log_module, "MAX_LINE_BYTES", longest)
+    monkeypatch.setattr(log_module, "BOOT_VERIFY_LINES", 3)
+    monkeypatch.setattr(log_module, "verify_lines", spy)
+    (tmp_path / FIRST_FILE).write_bytes(whole + b"x" * longest)
+    open_log(tmp_path, signer)
+    assert spy.calls[0][0] == lines[-3:]
+    assert records_of(tmp_path)[-1].oracle_ref == config_hash(longest)
+
+
+def test_a_short_read_of_the_end_of_the_file_opens_no_log(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that returns fewer bytes than the file holds is not taken for the file."""
+    whole = three_records(tmp_path, signer)
+    real_pread = os.pread
+    monkeypatch.setattr(os, "pread", lambda fd, n, offset: real_pread(fd, n, offset)[:-1])
+    with pytest.raises(LogUnavailable, match="could not be read whole"):
+        open_log(tmp_path, signer)
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+
+
+def test_a_boot_that_is_refused_leaves_the_torn_fragment_where_it_was(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    next_signer: SoftwareSigner,
+    keyrings: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fragment is cut off only once the boot record is signed: a signer that is not the
+    log's key, a keyring that does not verify the log, a clock behind the head and a signer
+    that fails each leave every byte of the file, the fragment included."""
+    import audittrail.log as log_module
+
+    torn = three_records(tmp_path, signer) + b'{"partial":'
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(torn)
+    with pytest.raises(LogUnavailable, match="the signer is not the log's current key"):
+        open_log(tmp_path, next_signer)
+    assert f.read_bytes() == torn
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_log(tmp_path, signer, write_keyring(keyrings, WRONG_KEYRINGS["another-key"]))
+    assert f.read_bytes() == torn
+    head_ts = records_of_bytes(torn)[-1].ts
+    with monkeypatch.context() as patched:
+        patched.setattr(log_module, "_ts_now", lambda: _ms_from(head_ts, -1))
+        with pytest.raises(LogUnavailable, match="wall clock went backwards"):
+            open_log(tmp_path, signer)
+    assert f.read_bytes() == torn
+    with pytest.raises(
+        LogUnavailable, match="cannot append to the log: the signer raised SigningError"
+    ):
+        open_log(tmp_path, FailingSigner())  # type: ignore[arg-type]
+    assert f.read_bytes() == torn
+    wrong_key = SoftwareSigner("gate-test-1", seed("gate-test-2"))
+    with pytest.raises(LogUnavailable, match="boot record would not verify under the keyring"):
+        open_log(tmp_path, wrong_key)
+    assert f.read_bytes() == torn
+
+
+def records_of_bytes(data: bytes) -> list[Record]:
+    """The records of the complete lines in a file's bytes; a fragment after them is left out."""
+    return [Record.from_line(line) for line in data.split(b"\n")[:-1]]
+
+
+def test_a_cut_that_fails_opens_no_log_and_changes_nothing(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ftruncate` raising is `LogUnavailable`, and no boot record is written after it."""
+    torn = three_records(tmp_path, signer) + b'{"partial":'
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(torn)
+
+    def refuse(fd: int, length: int) -> None:
+        """Fail as a read-only or failing device does."""
+        raise OSError("planted")
+
+    monkeypatch.setattr(os, "ftruncate", refuse)
+    with pytest.raises(LogUnavailable, match="planted"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == torn
+
+
+def test_the_cut_is_fsynced_before_the_boot_record_is_written(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In order: the file is shortened to its last complete line, fsynced, the boot line is
+    written, and the file is fsynced again. A boot that cuts nothing off does not truncate."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + b'{"partial":')
+    events: list[tuple[str, int]] = []
+    real_ftruncate, real_fsync, real_write = os.ftruncate, os.fsync, os.write
+
+    def ftruncate(fd: int, length: int) -> None:
+        """Note the length asked for, then really truncate."""
+        events.append(("ftruncate", length))
+        real_ftruncate(fd, length)
+
+    def fsync(fd: int) -> None:
+        """Note the file's size at the fsync, then really fsync."""
+        events.append(("fsync", os.fstat(fd).st_size))
+        real_fsync(fd)
+
+    def write(fd: int, data: bytes) -> int:
+        """Note the size of the write, then really write."""
+        events.append(("write", len(data)))
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "ftruncate", ftruncate)
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "write", write)
+    open_log(tmp_path, signer)
+    boot_bytes = len(f.read_bytes()) - len(whole)
+    assert events == [
+        ("ftruncate", len(whole)),
+        ("fsync", len(whole)),
+        ("write", boot_bytes),
+        ("fsync", len(whole) + boot_bytes),
+    ]
+    events.clear()
+    open_log(tmp_path, signer)
+    assert [name for name, _ in events] == ["write", "fsync"]
+
+
+def test_a_boot_line_that_cannot_be_written_after_the_cut_leaves_the_log_whole(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one case with no record of a discard: the fragment is cut off and the boot line's
+    write then fails. The file ends at its last complete line, and the next boot finds
+    nothing to cut and is `R_BOOT`."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + b'{"partial":')
+
+    def refuse(fd: int, data: bytes) -> int:
+        """Fail as a full disk does."""
+        raise OSError("planted")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", refuse)
+        with pytest.raises(LogUnavailable, match="planted"):
+            open_log(tmp_path, signer)
+    assert f.read_bytes() == whole
+    open_log(tmp_path, signer)
+    assert records_of(tmp_path)[-1].reason == "R_BOOT"
+
+
+def test_a_truncated_boot_onto_a_full_file_cuts_that_file_and_starts_the_next(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The newest file is full and has a fragment after its last record: the fragment is
+    cut from it, and the `R_BOOT_TRUNCATED` record is the first line of the next file."""
+    three_to_a_file(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    whole = f.read_bytes()
+    f.write_bytes(whole + b'{"partial":')
+    open_log_with(tmp_path, signer, records_per_file=3)
+    after = files_of(tmp_path)
+    assert sorted(after) == [FIRST_FILE, FOURTH_SEQ_FILE]
+    assert after[FIRST_FILE] == whole
+    [boot] = records_of_bytes(after[FOURTH_SEQ_FILE])
+    assert (boot.type, boot.seq, boot.reason) == ("boot", 3, "R_BOOT_TRUNCATED")
+    assert boot.oracle_ref == config_hash(11)
+    assert boot.prev == hash_of(last_line_of(whole))
+
+
+def test_an_open_writer_refuses_a_file_with_a_fragment_and_the_next_boot_goes_on(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A short write that loses the last two bytes of a line leaves a fragment. The writer
+    that made it writes nothing more; a new `Log` cuts it off, says so, and records again."""
+    log = open_log(tmp_path, signer)
+    real_write = os.write
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", lambda fd, data: real_write(fd, data[:-2]))
+        with pytest.raises(LogUnavailable, match="short write"):
+            log.record(approve())
+    with pytest.raises(LogUnavailable, match="last line is not newline-terminated"):
+        log.record(approve())
+    reopened = open_log(tmp_path, signer)
+    assert reopened.record(approve()).entry.seq == 2
+    assert [r.reason for r in records_of(tmp_path)] == [
+        "R_BOOT",
+        "R_BOOT_TRUNCATED",
+        "R_ORACLE_MATCH",
+    ]
+
+
+# --- the boot record itself is checked before it is written (review of I9) -----------
+
+
+def window_ends_at_the_head(ring: dict[str, typing.Any]) -> None:
+    """End gate-test-1's window at seq 2, the last record `three_records` writes."""
+    ring["keys"][0]["valid_to_seq"] = 2
+    ring["keys"][1]["valid_from_seq"] = 2**52
+
+
+def test_a_boot_outside_its_keys_window_is_not_written(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path
+) -> None:
+    """A keyring that verifies every line on disk and ends the key's window at the head: the
+    boot record would be the first line outside it, so it is not written. Without this the
+    open succeeds once and every later one is refused."""
+    whole = three_records(tmp_path, signer)
+    keyring = write_keyring(keyrings, window_ends_at_the_head)
+    with pytest.raises(
+        LogUnavailable, match="boot record would not verify under the keyring: check 5: "
+    ):
+        open_log(tmp_path, signer, keyring)
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+
+
+def test_a_boot_signed_with_another_key_under_the_right_kid_is_not_written(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """`Log` compares the signer with the head by `kid` only (I14); the keyring is what
+    catches a signer that reports the log's `kid` and signs with other key bytes."""
+    whole = three_records(tmp_path, signer)
+    wrong_key = SoftwareSigner("gate-test-1", seed("gate-test-2"))
+    with pytest.raises(
+        LogUnavailable,
+        match="boot record would not verify under the keyring: check 5: signature",
+    ):
+        open_log(tmp_path, wrong_key)
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+    open_log(tmp_path, signer)
+    assert len(lines_of(tmp_path)) == 4
+
+
+def new_window_starts_late(ring: dict[str, typing.Any]) -> None:
+    """End gate-test-1's window at the rotation, seq 1, and start gate-test-2's at 50."""
+    ring["keys"][0]["valid_to_seq"] = 1
+    ring["keys"][1]["valid_from_seq"] = 50
+
+
+def new_key_not_listed(ring: dict[str, typing.Any]) -> None:
+    """End gate-test-1's window at the rotation, seq 1, and list no gate-test-2."""
+    ring["keys"][0]["valid_to_seq"] = 1
+    del ring["keys"][1]
+
+
+@pytest.mark.parametrize("change", [new_window_starts_late, new_key_not_listed])
+def test_a_boot_after_a_rotation_is_not_written_unless_the_keyring_has_the_new_key_there(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    next_signer: SoftwareSigner,
+    keyrings: Path,
+    change: typing.Callable[[dict[str, typing.Any]], None],
+) -> None:
+    """The head is a rotation record the keyring verifies; the boot the new key would sign
+    at the next `seq` is not in a window of that key, so nothing is written."""
+    open_log(tmp_path, signer).rotate_key(next_signer)
+    whole = (tmp_path / FIRST_FILE).read_bytes()
+    with pytest.raises(
+        LogUnavailable, match="boot record would not verify under the keyring: check 5: "
+    ):
+        open_log(tmp_path, next_signer, write_keyring(keyrings, change))
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+
+
+def test_the_control_for_the_rotation_keyrings_opens(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner, keyrings: Path
+) -> None:
+    """The same log under a keyring with the new key's window at the next `seq` opens, so
+    the two keyrings above are refused for the one thing wrong in each."""
+    open_log(tmp_path, signer).rotate_key(next_signer)
+    open_log(tmp_path, next_signer, keyring_retiring_at(keyrings, 1))
+    assert [(r.type, r.kid) for r in records_of(tmp_path)][-1] == ("boot", "gate-test-2")
+
+
+@pytest.mark.parametrize("name", ["another-log", "another-key", "kid-not-listed", "not-a-gate-key"])
+def test_no_genesis_is_written_under_a_keyring_that_would_not_verify_it(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path, name: str
+) -> None:
+    """At genesis the one line checked is the boot record about to be written. A keyring
+    for another log, with another key, without the `kid`, or listing it as a sink's creates
+    no file."""
+    keyring = write_keyring(keyrings, WRONG_KEYRINGS[name])
+    with pytest.raises(
+        LogUnavailable, match="boot record would not verify under the keyring: check 5: "
+    ):
+        open_log(tmp_path, signer, keyring)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_no_genesis_is_written_by_a_signer_whose_key_the_keyring_does_not_list(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The right `kid` over other key bytes creates no file."""
+    wrong_key = SoftwareSigner("gate-test-1", seed("gate-test-2"))
+    with pytest.raises(LogUnavailable, match="check 5: signature"):
+        open_log(tmp_path, wrong_key)
+    assert list(tmp_path.iterdir()) == []
+
+
+def open_as_mine(log_dir: Path, signer: SoftwareSigner, keyring: Path) -> Log:
+    """Open the directory as the log `mine`."""
+    return Log(
+        log_dir,
+        "mine",
+        signer,
+        reasons=Reasons.load(REASONS),
+        keyring_path=keyring,
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+    )
+
+
+def test_a_file_of_another_logs_records_is_not_continued_under_this_logs_name(
+    tmp_path: Path, signer: SoftwareSigner, keyrings: Path
+) -> None:
+    """A file named for `mine` that holds the records of `test`: under the keyring of
+    `test` the boot record `mine` would write does not verify, and under a keyring of
+    `mine` the lines on disk do not. Either way nothing is written."""
+    whole = three_records(tmp_path, signer)
+    renamed = tmp_path / "mine.0000000000000000.jsonl"
+    (tmp_path / FIRST_FILE).rename(renamed)
+    with pytest.raises(LogUnavailable, match="boot record would not verify under the keyring"):
+        open_as_mine(tmp_path, signer, KEYRING)
+    assert renamed.read_bytes() == whole
+
+    def for_mine(ring: dict[str, typing.Any]) -> None:
+        """The shared windows, for the log `mine`."""
+        all_seqs_for_gate_test_1(ring)
+        ring["log_id"] = "mine"
+
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_as_mine(tmp_path, signer, write_keyring(keyrings, for_mine))
+    assert renamed.read_bytes() == whole
+
+
+# --- faults the review planted that nothing above caught ------------------------------
+
+
+def test_a_one_line_log_is_verified(tmp_path: Path, signer: SoftwareSigner, keyrings: Path) -> None:
+    """A log that holds only its genesis record is checked like any other."""
+    open_log(tmp_path, signer)
+    whole = (tmp_path / FIRST_FILE).read_bytes()
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_log(tmp_path, signer, write_keyring(keyrings, WRONG_KEYRINGS["another-key"]))
+    assert (tmp_path / FIRST_FILE).read_bytes() == whole
+
+
+@pytest.mark.parametrize("where", ["middle", "end"])
+def test_a_blank_line_stops_the_log(tmp_path: Path, signer: SoftwareSigner, where: str) -> None:
+    """An empty line among the last lines, or a second newline at the end of the file, is a
+    line that fails check 1. It is not skipped."""
+    whole = three_records(tmp_path, signer)
+    damaged = with_line(whole, 1, lambda line: [line, b""]) if where == "middle" else whole + b"\n"
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(damaged)
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 1,"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("fragment", [b" ", b"\r", b"\t\t", b"   ", b"xx"])
+def test_a_fragment_of_whitespace_is_cut_and_counted_like_any_other(
+    tmp_path: Path, signer: SoftwareSigner, fragment: bytes
+) -> None:
+    """Every byte after the last newline is counted and removed, whitespace included, and
+    the boot line starts where the fragment did."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + fragment)
+    open_log(tmp_path, signer)
+    assert f.read_bytes().startswith(whole + b"{")
+    boot = records_of(tmp_path)[-1]
+    assert (boot.reason, boot.oracle_ref) == ("R_BOOT_TRUNCATED", config_hash(len(fragment)))
+
+
+@pytest.mark.parametrize("fragment", [b" " * 1399, b"x" * 2796, b"x" * 5000])
+def test_any_fragment_over_the_bound_is_refused(
+    tmp_path: Path, signer: SoftwareSigner, fragment: bytes
+) -> None:
+    """The bound holds for whitespace and at every length over it, not only at 1399."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + fragment)
+    with pytest.raises(LogUnavailable, match="more bytes follow the last line"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == whole + fragment
+
+
+def test_a_rotation_head_is_verified(
+    tmp_path: Path, signer: SoftwareSigner, next_signer: SoftwareSigner
+) -> None:
+    """A head that is a rotation record is checked like any other line: the shared keyring
+    has no window ending at it, so the log does not open (SPEC §3.8)."""
+    open_log(tmp_path, signer).rotate_key(next_signer)
+    before = lines_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_log(tmp_path, next_signer)
+    assert lines_of(tmp_path) == before
+
+
+def test_a_newest_file_that_is_not_the_first_is_verified(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """The check is of the newest file whichever it is: a broken signature in the second
+    file stops the open."""
+    log = open_log_with(tmp_path, signer, records_per_file=2)
+    for _ in range(3):
+        log.record(approve())
+    newest = sorted(tmp_path.glob("*.jsonl"))[-1]
+    assert newest.name != FIRST_FILE
+    damaged = with_line(newest.read_bytes(), 1, other_canary)
+    newest.write_bytes(damaged)
+    with pytest.raises(LogUnavailable, match="boot self-check failed at check 5,"):
+        open_log_with(tmp_path, signer, records_per_file=2)
+    assert newest.read_bytes() == damaged
+
+
+def test_the_reasons_are_asked_before_the_keyring_is_read(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """SPEC §4: the reasons come first. With a reason missing and no keyring file, the
+    error is the reason's."""
+    codes = [c for c in OWN_REASONS if c != "R_HEARTBEAT"]
+    with pytest.raises(LogUnavailable, match="does not list R_HEARTBEAT at reason_v"):
+        Log(
+            tmp_path,
+            "test",
+            signer,
+            reasons=Reasons.from_bytes(reasons_file(1, codes)),
+            keyring_path=tmp_path / "missing.json",
+            actor=GATE,
+            template_hash=TEMPLATE,
+            model_id="test-model-1",
+            policy_hash=POLICY,
+        )
+
+
+@pytest.fixture
+def long_log(tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch) -> bytes:
+    """A file longer than what a boot reads from its end: a boot and 1500 decisions.
+
+    Written without fsync, which is the slow part and not what the tests using this check.
+    """
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", lambda fd: None)
+        log = open_log(tmp_path, signer)
+        for _ in range(1500):
+            log.record(approve())
+    whole = (tmp_path / FIRST_FILE).read_bytes()
+    assert len(whole) > 1001 * 1399
+    return whole
+
+
+def test_at_the_real_count_the_last_thousand_lines_are_verified(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch, long_log: bytes
+) -> None:
+    """Nothing is patched here but the spy: with `BOOT_VERIFY_LINES` and `MAX_LINE_BYTES`
+    as shipped, the verifier is given the last 1000 lines of a 1501-line file."""
+    import audittrail.log as log_module
+
+    spy = VerifierSpy()
+    monkeypatch.setattr(log_module, "verify_lines", spy)
+    open_log(tmp_path, signer)
+    assert spy.calls[0][0] == long_log.removesuffix(b"\n").split(b"\n")[-1000:]
+
+
+@pytest.mark.parametrize(
+    ("fragment", "message"),
+    [(b"{}", "they are not a torn write"), (b"x" * 1399, "more bytes follow the last line")],
+)
+def test_a_file_longer_than_what_is_read_is_held_to_the_fragment_rules(
+    tmp_path: Path, signer: SoftwareSigner, long_log: bytes, fragment: bytes, message: str
+) -> None:
+    """The fragment rules do not depend on whether the whole file was read."""
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(long_log + fragment)
+    with pytest.raises(LogUnavailable, match=message):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == long_log + fragment
+
+
+def test_a_file_with_no_newline_is_named_as_holding_no_line(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """A newest file torn at its first line is refused by the rule that says so."""
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(b'{"partial":')
+    with pytest.raises(LogUnavailable, match="holds no complete line; a log never re-genesises"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == b'{"partial":'
+
+
+def test_a_cut_whose_fsync_fails_opens_no_log_and_the_fragment_is_gone(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one refused boot that changes the file before any boot line is written (SPEC §4):
+    the file was shortened, the fsync of that raised, no boot record follows. What is left
+    is the log up to its last complete line."""
+    f = tmp_path / FIRST_FILE
+    whole = three_records(tmp_path, signer)
+    f.write_bytes(whole + b'{"partial":')
+
+    def refuse(fd: int) -> None:
+        """Fail as a failing device does."""
+        raise OSError("planted")
+
+    monkeypatch.setattr(os, "fsync", refuse)
+    with pytest.raises(LogUnavailable, match="cannot append to the log: planted"):
+        open_log(tmp_path, signer)
+    assert f.read_bytes() == whole
+
+
+def test_a_boot_line_cut_short_after_the_cut_is_what_the_next_boot_counts(
+    tmp_path: Path, signer: SoftwareSigner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC §4's other admitted loss: the 11 torn bytes are cut, then the boot line's own
+    write is short. The next boot finds 100 bytes of that line, cuts them, and says 100;
+    no record says 11."""
+    whole = three_records(tmp_path, signer)
+    f = tmp_path / FIRST_FILE
+    f.write_bytes(whole + b'{"partial":')
+    real_write = os.write
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", lambda fd, data: real_write(fd, data[:100]))
+        with pytest.raises(LogUnavailable, match="short write"):
+            open_log(tmp_path, signer)
+    assert len(f.read_bytes()) == len(whole) + 100
+    open_log(tmp_path, signer)
+    boot = records_of(tmp_path)[-1]
+    assert (boot.reason, boot.oracle_ref) == ("R_BOOT_TRUNCATED", config_hash(100))
+    assert [r.reason for r in records_of(tmp_path)].count("R_BOOT_TRUNCATED") == 1

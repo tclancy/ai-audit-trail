@@ -1,0 +1,20 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index d5323de..5451c0c 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -226,7 +226,6 @@ def open_gate(
+     reasons = Reasons.load(reasons_path)
+     seed = os.urandom(32)
+     signer = SoftwareSigner(KID, seed)
+-    write_dev_keyring(keyring_path, KID, seed, log_id)
+     log = Log(
+         directory,
+         log_id,
+@@ -239,6 +238,7 @@ def open_gate(
+         policy_hash=POLICY_HASH,
+         heartbeat_s=HEARTBEAT_S,
+     )
++    write_dev_keyring(keyring_path, KID, seed, log_id)
+     return Gate(log, Path(oracle_path))
+ 
+ 

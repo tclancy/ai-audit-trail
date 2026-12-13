@@ -108,6 +108,9 @@ func (g *generator) signedNegatives() []vector {
 		g.sinceHBOff("since-hb-too-high", 2),
 		g.sinceHBOff("since-hb-too-low", 0),
 		g.sinceHBCountsBeforeBoot(),
+		g.bootCountVariant("boot-truncated-count-zero", "R_BOOT_TRUNCATED", 0),
+		g.bootCountVariant("boot-truncated-over-limit", "R_BOOT_TRUNCATED", maxLineBytes+1),
+		g.bootCountVariant("boot-count-not-zero", "R_BOOT", 1),
 	}
 }
 
@@ -166,6 +169,13 @@ func (g *generator) sinceHBOff(name string, count int64) vector {
 func (g *generator) sinceHBCountsBeforeBoot() vector {
 	c := g.heartbeatAfterRestart(1)
 	return negative("since-hb-counts-before-boot", checkHeartbeat, jsonl(c.lines))
+}
+
+// bootCountVariant is the boot-truncated vector with a reason and a count
+// that do not go together: R_BOOT_TRUNCATED with 0 or with more than the
+// longest record line, or R_BOOT with a count other than 0 (issue #82).
+func (g *generator) bootCountVariant(name, reason string, n int) vector {
+	return negative(name, checkHeartbeat, jsonl(g.restartCutting(reason, n).lines))
 }
 
 // genesisVariant is a genesis boot record with one field change, re-signed so

@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index e8f5ac6..8c3969f 100644
+index f90e6a4..c47f6a6 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -356,7 +356,6 @@ class Log:
-                 first_seq = self._require_newest_file()
-                 head = self._require_disk_head_matches(fd)
+@@ -386,7 +386,6 @@ class Log:
+                 else:
+                     head = self._require_disk_head_matches(fd)
                  kid = _kid_of(self._signer)
 -                _require_current_key(head, kid)
                  if record_type == "rotation":

@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 72563ee..9009023 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -476,7 +476,7 @@ class Log:
+         """
+         lines, fragment = _tail_of(fd)
+         failure = verify_lines(lines, self._boot_keyring)
+-        if failure is not None:
++        if failure is not None and len(lines) > 1:
+             raise LogUnavailable(
+                 f"the boot self-check failed at check {failure.check}, "
+                 f"line {failure.line} of the last {len(lines)}: {failure.message}"

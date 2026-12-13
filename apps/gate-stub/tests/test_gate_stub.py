@@ -340,8 +340,10 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
     error: type[Exception],
 ) -> None:
     """Missing, lacking the gate's own reasons, lacking only `R_HEARTBEAT` (issue #71), or
-    malformed: each raises its own error, and no log file and no keyring are left behind.
-    Does not accept one case's error for another."""
+    malformed: each raises its own error and no log file is left behind. A file `Reasons`
+    refuses leaves no keyring either; one the log refuses leaves the keyring written for
+    it, which names a key nothing was signed with. Does not accept one case's error for
+    another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     reasons_path = tmp_path / "reasons.txt"
@@ -357,15 +359,15 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
         )
     assert type(caught.value) is error
     assert not list((tmp_path / "log").iterdir())
-    assert not (tmp_path / "keyring.json").exists()
+    assert (tmp_path / "keyring.json").exists() == (error is LogUnavailable)
 
 
-def test_no_keyring_is_written_for_a_log_that_did_not_boot(
+def test_a_log_directory_that_cannot_be_listed_leaves_no_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A directory the log cannot use is `LogUnavailable` and leaves no keyring behind."""
+    """A missing directory is refused before the keyring is written."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
-    with pytest.raises(LogUnavailable):
+    with pytest.raises(LogUnavailable, match="cannot read the log directory"):
         open_gate(
             tmp_path / "missing",
             tmp_path / "keyring.json",
@@ -374,6 +376,48 @@ def test_no_keyring_is_written_for_a_log_that_did_not_boot(
             REASONS,
         )
     assert not (tmp_path / "keyring.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a directory whatever its mode")
+def test_a_second_gate_that_cannot_list_the_log_directory_leaves_the_keyring_alone(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """The log is there and its directory cannot be listed. That is not a directory without
+    a log: the second boot is refused, and the keyring that verifies the log is still the
+    one on disk."""
+    receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
+    before = (tmp_path / "keyring.json").read_bytes()
+    (tmp_path / "log").chmod(0o000)
+    try:
+        with pytest.raises(LogUnavailable, match="cannot read the log directory"):
+            open_gate(
+                tmp_path / "log",
+                tmp_path / "keyring.json",
+                "skeleton",
+                tmp_path / "oracle.json",
+                REASONS,
+            )
+    finally:
+        (tmp_path / "log").chmod(0o700)
+    assert (tmp_path / "keyring.json").read_bytes() == before
+    Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
+
+
+def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keyring path is in a directory that does not exist: no keyring, and no log file."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    with pytest.raises(FileNotFoundError):
+        open_gate(
+            tmp_path / "log",
+            tmp_path / "missing" / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
+        )
+    assert not list((tmp_path / "log").iterdir())
 
 
 def _decided(gate: Gate, body: bytes) -> tuple[str, str, str, str]:

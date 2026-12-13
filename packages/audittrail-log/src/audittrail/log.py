@@ -4,14 +4,19 @@
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
 `fsync`s it. A record that follows a full file is written as the first line of a new file
-(SPEC §3.6). Any failure at any step is `LogUnavailable` and nothing is ever rewritten. The
+(SPEC §3.6). Any failure at any step is `LogUnavailable` and no line is ever rewritten; the one
+change to bytes already on disk is the cut of a torn fragment at boot. The
 exact guarantee: a line for which `record()`, `heartbeat()` or `rotate_key()` raised may
 still be on disk, complete and correctly chained, with no receipt issued; a short write (disk
-full, size limit) can leave partial bytes that every writer then refuses until M2's torn-line
-discard. Every write also requires the signer to be the log's current key (I14). Does not
-read or write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
-Not here yet: anchors, the torn-line discard, and the boot self-check through the verifier
-(M2, M3).
+full, size limit) can leave partial bytes that every open writer then refuses and the next
+boot discards. Every write also requires the signer to be the log's current key (I14).
+Opening an existing log is the boot self-check (I9): the last `BOOT_VERIFY_LINES` lines of
+the newest file must pass checks 1 to 5 of the `audittrail-verify` package under the keyring
+file given, and a torn fragment after them is cut off and counted in the boot record. The
+boot record itself must pass the same checks under that keyring before it is written, at
+genesis too.
+Does not write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
+Not here yet: anchors (M3).
 """
 
 from __future__ import annotations
@@ -28,6 +33,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn, final
 
+from audittrail_verify.checks import verify_lines
+from audittrail_verify.keyring import Keyring as VerifierKeyring
+from audittrail_verify.keyring import load_keyring
+
 from audittrail.keyring import Keyring, KeyringError
 from audittrail.reasons import Reasons
 from audittrail.record import (
@@ -35,10 +44,12 @@ from audittrail.record import (
     MAX_LINE_BYTES,
     TYPE_RESERVED_REASONS,
     ZERO_HASH,
+    ParseError,
     Record,
     RecordError,
     SchemaError,
     canonical_bytes,
+    parse_line,
     validate_string_field,
 )
 from audittrail.signing import DOMAIN_RECORD, SIGNATURE_BYTES, Signer, SigningError
@@ -52,6 +63,9 @@ BOOT_CONFIG_TEMPLATE = (
 )
 """SPEC §3.4: the ASCII string whose sha256 a boot record carries in `oracle_ref`."""
 
+BOOT_VERIFY_LINES = 1000
+"""SPEC §4: how many lines at the end of its newest file a `Log` verifies before it boots."""
+
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 _FIRST_SEQ = re.compile(r"[0-9]{16}")
@@ -62,7 +76,12 @@ _WRITE_FAILURES = (OSError, RecordError, SigningError)
 
 
 class LogUnavailable(Exception):
-    """The log could not be read, extended, or trusted. The caller rejects; nothing was written."""
+    """The log could not be read, extended, or trusted. The caller rejects.
+
+    Does not say the disk is unchanged: a whole line may be on disk without a receipt, a
+    short write may have left part of one, and a boot may have cut a torn fragment off
+    before the failure.
+    """
 
 
 @final
@@ -146,6 +165,7 @@ class Log:
         signer: Signer,
         *,
         reasons: Reasons,
+        keyring_path: Path,
         actor: str,
         template_hash: str,
         model_id: str,
@@ -159,8 +179,8 @@ class Log:
 
         Genesis happens only when no log file exists for `log_id`. Otherwise the log goes on
         in its newest file, the one with the greatest `first_seq` in its name, whether or not
-        the earlier files are still in the directory. A newest file whose last line is not a
-        complete, valid record is refused, and so is any file for `log_id` whose name is not
+        the earlier files are still in the directory. A newest file that holds no complete
+        line is refused, and so is any file for `log_id` whose name is not
         `<log_id>.<16 digits>.jsonl`. A file holds `records_per_file` records; the record
         after that is the first line of the next file (SPEC §3.6, issue #79), and the value
         may differ from one opening to the next. `reasons` is asked before every
@@ -170,16 +190,23 @@ class Log:
         that would stop at its first heartbeat does not start (issues #29, #71). On an
         existing log `signer` must be the log's current key, by `kid`: the head's, or the one
         a head `rotation` record names (I14); any other opens nothing and writes nothing.
-        Does not compare key bytes, only the `kid`: a different key under the same `kid` is
-        the verifier's to catch. Does not verify the chain behind the head, does not read any
-        file but the newest or any line of it but the last, and does not read the anchor
-        sink; those checks are the verifier's.
+        Does not compare key bytes, only the `kid`. `keyring_path` is the SPEC §3.8 keyring
+        file, read once here with the verifier's loader, on every opening; one that does not
+        load opens no log. On an existing log the last `BOOT_VERIFY_LINES` lines of the
+        newest file must pass the verifier's checks 1 to 5 under it, and a torn fragment
+        after the last of them is cut off and counted in the boot record (I9; `_require_torn`
+        says which fragments). The boot record must pass the same checks under the keyring
+        before it is written, after the head's line or alone at genesis, so a signer whose
+        key the keyring does not list for that `seq` opens nothing. Does not verify
+        anything before those lines, does not read any file but the newest, does not run
+        checks 6, 7 or 9, and does not read the anchor sink; those are the verifier's.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
         _require_own_reasons(reasons)
         _check_identity(log_id, actor, template_hash, model_id, policy_hash)
         _check_cadence(heartbeat_s, anchor_every, anchor_max_s, records_per_file)
+        self._boot_keyring = _load_boot_keyring(keyring_path)
         self._dir = Path(directory)
         self._path = self._dir / _file_name(log_id, 0)
         self._records_per_file = records_per_file
@@ -190,13 +217,9 @@ class Log:
         self._template_hash = template_hash
         self._model_id = model_id
         self._policy_hash = policy_hash
-        config = BOOT_CONFIG_TEMPLATE.format(
-            heartbeat_s=heartbeat_s,
-            anchor_max_s=anchor_max_s,
-            anchor_every=anchor_every,
-            truncated_bytes=0,
-        )
-        self._boot_config_hash = _sha256_of(config.encode("ascii"))
+        self._heartbeat_s = heartbeat_s
+        self._anchor_every = anchor_every
+        self._anchor_max_s = anchor_max_s
         self._lock = threading.Lock()
         self._mono_base = time.monotonic_ns()
         try:
@@ -250,29 +273,39 @@ class Log:
         """Create the first file with a genesis boot, or append a boot adopting the head on disk.
 
         With any file for this log_id in the directory there is no genesis: the newest file
-        becomes this writer's, and the boot goes through `_append`, so the head is read
-        under the lock like every other write. Does not require the first file to be there.
+        becomes this writer's, and the boot goes through `_append`, which checks the end of
+        the file under the lock before it writes. Does not require the first file to be
+        there.
         """
         files = _log_files(self._dir, self._log_id)
         if files:
             self._path = files[-1][1]
-            self._append("boot", self._boot_fields())
+            self._append("boot", {})
             return
         with self._lock:
             try:
                 line = self._signed_line(
-                    "boot", self._boot_fields(), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
+                    "boot", self._boot_fields(0), seq=0, prev=ZERO_HASH, kid=_kid_of(self._signer)
                 )
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot build genesis: {e}") from e
+            _require_boot_verifies([line], self._boot_keyring)
             _create_with_line(self._path, line)
             self._head, self._head_hash = Record.from_line(line), _sha256_of(line)
 
-    def _boot_fields(self) -> dict[str, Any]:
+    def _boot_fields(self, truncated_bytes: int) -> dict[str, Any]:
         """Return the SPEC §3.4 values of a boot record; `cart_hash` is set at write time.
 
-        `R_BOOT` only: the truncated variant waits for M2's discard rule.
+        `truncated_bytes` is how many bytes this boot cuts off the end of the file. The
+        reason is `R_BOOT` for 0 and `R_BOOT_TRUNCATED` for anything else, and `oracle_ref`
+        is the hash of the configuration line with that count in it. Does not cut anything.
         """
+        config = BOOT_CONFIG_TEMPLATE.format(
+            heartbeat_s=self._heartbeat_s,
+            anchor_max_s=self._anchor_max_s,
+            anchor_every=self._anchor_every,
+            truncated_bytes=truncated_bytes,
+        )
         return {
             "actor": self._actor,
             "app": "gate",
@@ -282,9 +315,9 @@ class Log:
             "input_ref": ZERO_HASH,
             "cart_hash": ZERO_HASH,
             "oracle": "not_consulted",
-            "oracle_ref": self._boot_config_hash,
+            "oracle_ref": _sha256_of(config.encode("ascii")),
             "decision": "reject",
-            "reason": "R_BOOT",
+            "reason": "R_BOOT" if truncated_bytes == 0 else "R_BOOT_TRUNCATED",
             "canary": "not_run",
         }
 
@@ -344,7 +377,12 @@ class Log:
         value written. A rotation record must come with a `next_signer`: the record names
         its `kid`, the current signer signs the record, and `next_signer` replaces it under
         the lock once the line is written and not before. For any other type `next_signer`
-        is not read.
+        is not read. A boot record is this writer's first write to an existing log: its
+        head comes from `_verified_head`, its fields are built here from the number of torn
+        bytes found, whatever `specific` holds, and those bytes are cut off after the line
+        is signed, has passed `_require_boot_verifies` and before it is written, so a boot
+        refused up to there changes nothing. A failure of the cut's own fsync or of the
+        write after it leaves the file without the fragment and without a boot record.
         """
         with self._lock:
             try:
@@ -354,18 +392,26 @@ class Log:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 first_seq = self._require_newest_file()
-                head = self._require_disk_head_matches(fd)
+                torn = 0
+                if record_type == "boot":
+                    head, torn = self._verified_head(fd)
+                else:
+                    head = self._require_disk_head_matches(fd)
                 kid = _kid_of(self._signer)
                 _require_current_key(head, kid)
                 if record_type == "rotation":
                     specific = {**specific, "cart_hash": _hash_of_next_kid(kid, next_signer)}
                 if record_type == "boot":
-                    specific = {**specific, "cart_hash": self._head_hash}
+                    specific = {**self._boot_fields(torn), "cart_hash": self._head_hash}
                 if record_type == "heartbeat":
                     specific = {**specific, "since_hb": self._since_hb}
                 line = self._signed_line(
                     record_type, specific, seq=head.seq + 1, prev=self._head_hash, kid=kid
                 )
+                if record_type == "boot":
+                    _require_boot_verifies([head.line(), line], self._boot_keyring)
+                if torn:
+                    _cut_from_end(fd, torn)
                 path = self._write_after(fd, first_seq, head, line)
             except _WRITE_FAILURES as e:
                 raise LogUnavailable(f"cannot append to the log: {e}") from e
@@ -409,17 +455,35 @@ class Log:
     def _require_disk_head_matches(self, fd: int) -> Record:
         """Return the head record on disk; raise unless it is the one this writer last wrote.
 
-        Before this writer's first write (its boot on an existing file) it has no head of its
-        own and adopts the one on disk. Compares by hash, never by `seq` alone.
+        Compares by hash, never by `seq` alone. Not for a boot record: a writer that has
+        written nothing has no head of its own, and takes one from `_verified_head`.
         """
         head = _read_head_fd(fd)
         if head is None:
             raise LogUnavailable("the log has no head")
-        if self._head is None:
-            self._head, self._head_hash = head
-        elif head[1] != self._head_hash:
+        if head[1] != self._head_hash:
             raise LogUnavailable("the log head on disk is not the one this writer last wrote")
         return head[0]
+
+    def _verified_head(self, fd: int) -> tuple[Record, int]:
+        """Check the end of an existing log; return its head and the torn bytes after it (I9).
+
+        The lines `_tail_of` returns must pass the verifier's checks 1 to 5 under the keyring
+        this `Log` was opened with, or this raises `LogUnavailable`. The last of them becomes
+        this writer's head. Raises `RecordError` if this package's own parser refuses a line
+        the verifier passed. Does not cut the torn bytes off, does not write, and catches
+        nothing the verifier raises.
+        """
+        lines, fragment = _tail_of(fd)
+        failure = verify_lines(lines, self._boot_keyring)
+        if failure is not None:
+            raise LogUnavailable(
+                f"the boot self-check failed at check {failure.check}, "
+                f"line {failure.line} of the last {len(lines)}: {failure.message}"
+            )
+        head = Record.from_line(lines[-1])
+        self._head, self._head_hash = head, _sha256_of(lines[-1])
+        return head, len(fragment)
 
     def _signed_line(
         self, record_type: str, specific: dict[str, Any], *, seq: int, prev: str, kid: str
@@ -458,6 +522,103 @@ class Log:
         signature = _signature_of(self._signer, canonical_bytes(fields))
         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
         return Record(**fields).line()
+
+
+def _load_boot_keyring(path: Path) -> VerifierKeyring:
+    """Load the keyring file with the verifier's strict loader; any failure is `LogUnavailable`.
+
+    That is a file that cannot be read, a path the OS refuses, and a file that is not SPEC
+    §3.8. Does not check that the keyring is for this log or lists the signer; the checks
+    of an existing log's last lines and of the boot record about to be written do.
+    """
+    try:
+        return load_keyring(path)
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"cannot load the keyring: {e}") from e
+
+
+def _require_boot_verifies(lines: list[bytes], keyring: VerifierKeyring) -> None:
+    """Raise `LogUnavailable` unless a boot line about to be written verifies under the keyring.
+
+    `lines` is the boot line alone at genesis, and otherwise the head's line and then the
+    boot line; they must pass the verifier's checks 1 to 5 as given. So a signer whose key
+    is not the one the keyring lists under its `kid`, a `seq` outside that key's window and
+    a keyring for another log all stop the boot before it writes a line the next boot would
+    refuse. Does not write, and does not check the lines before the head again.
+    """
+    failure = verify_lines(lines, keyring)
+    if failure is not None:
+        raise LogUnavailable(
+            f"the boot record would not verify under the keyring: "
+            f"check {failure.check}: {failure.message}"
+        )
+
+
+def _tail_of(fd: int) -> tuple[list[bytes], bytes]:
+    """Return the last complete lines of an open file and the fragment after them.
+
+    At most `BOOT_VERIFY_LINES` lines, without their newlines, read from the end of the
+    file. The fragment is what follows the last newline, and is empty in a file that ends
+    with one. Raises `LogUnavailable` for a file with no newline in it, which holds no
+    record to go on from (an empty file and a newest file torn at its first line included;
+    a log never re-genesises), for a read that comes back short, and for a fragment
+    `_require_torn` refuses. Does not change the file and does not check any line.
+    """
+    size = os.fstat(fd).st_size
+    window = (BOOT_VERIFY_LINES + 1) * (MAX_LINE_BYTES + 1)
+    start = max(0, size - window)
+    tail = os.pread(fd, window, start)
+    if len(tail) != size - start:
+        raise LogUnavailable("the end of the log file could not be read whole")
+    body, newline, fragment = tail.rpartition(b"\n")
+    if not newline:
+        raise LogUnavailable("the log file holds no complete line; a log never re-genesises")
+    _require_torn(fragment)
+    lines = body.split(b"\n")
+    if start > 0:
+        lines = lines[1:]
+    return lines[-BOOT_VERIFY_LINES:], fragment
+
+
+def _require_torn(fragment: bytes) -> None:
+    """Raise `LogUnavailable` unless the bytes after the last newline are what a torn write leaves.
+
+    No bytes pass. Otherwise the fragment must be no longer than the longest record line
+    (issue #82) and must fail the strict parse (SPEC §4): the start of a line cut short is
+    never a whole JSON object, so a fragment that parses, a complete record without its
+    newline included, was not left by a torn write and is not discarded. Does not look at
+    what the fragment says and does not remove it.
+    """
+    if not fragment:
+        return
+    if len(fragment) > MAX_LINE_BYTES:
+        raise LogUnavailable("more bytes follow the last line than any record holds")
+    if _parses(fragment):
+        raise LogUnavailable("the bytes after the last line parse; they are not a torn write")
+
+
+def _parses(data: bytes) -> bool:
+    """Return whether the bytes pass the strict parse of a line (SPEC §5 check 1).
+
+    True for any canonical JSON object within the line bounds, whether or not it is a
+    record. Does not apply the schema.
+    """
+    try:
+        parse_line(data)
+    except ParseError:
+        return False
+    return True
+
+
+def _cut_from_end(fd: int, count: int) -> None:
+    """Shorten the open file by `count` bytes and fsync it. Raises `OSError` if either fails.
+
+    The caller holds the lock and has just measured the fragment these bytes are. Does not
+    record anything: the boot record written next carries the count, and if that write
+    fails the bytes are gone with no record of them.
+    """
+    os.ftruncate(fd, os.fstat(fd).st_size - count)
+    os.fsync(fd)
 
 
 def _require_own_reasons(reasons: Reasons) -> None:

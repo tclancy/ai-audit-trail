@@ -5,7 +5,9 @@ Checks run in order and each stops at its first failure, since a later check on 
 failed an earlier one means nothing and a report is about the first thing wrong;
 `first_failing_check` is therefore what a negative vector's `vector.expect` names. Not here:
 checks 8 and 10 (M3 and later), which the report lists under `not_implemented` so nobody
-mistakes them for passed, and which hold the exit at 4 until they run (SPEC §5).
+mistakes them for passed, and which hold the exit at 4 until they run (SPEC §5). Also here:
+`verify_lines`, checks 1 to 5 over lines given as bytes, which a gate runs over the end of
+its own log before it writes a boot record (SPEC §4, I9).
 """
 
 from __future__ import annotations
@@ -91,6 +93,36 @@ def verify(
         "hashes": [_hash_of(line.data) for line in lines] if failure is None else [],
         "exit": 2 if failure is not None else 4 if prefix_unverified or NOT_IMPLEMENTED else 0,
     }
+
+
+def verify_lines(raw_lines: list[bytes], keyring: Keyring) -> Failure | None:
+    """Run checks 1 to 5 over consecutive lines given as bytes; return the first failure or None.
+
+    Each line is given without its newline. The first line is held as the first record of a
+    file set is: to the genesis rule and to its own signature, with its predecessor unseen.
+    A list with no line in it is a check 1 failure, so nothing is ever passed by being
+    absent. A failure names no file, and its line is the position in the list, from 1. Does
+    not run checks 6, 7 or 9, reads no file and no clock, and says nothing about any record
+    before the first line given.
+    """
+    if not raw_lines:
+        return Failure(1, "", 1, "no lines")
+    lines: list[Line] = []
+    records: list[dict[str, Any]] = []
+    for number, raw in enumerate(raw_lines, start=1):
+        try:
+            records.append(parse_canonical(raw))
+        except NotCanonical as e:
+            return Failure(1, "", number, str(e))
+        lines.append(Line("", number, raw))
+    failure = _check_2_schema(lines, records)
+    if failure is None:
+        failure = _check_3_seq(lines, records)
+    if failure is None:
+        failure = _check_4_prev(lines, records)
+    if failure is None:
+        failure = _check_5_signatures(lines, records, keyring)
+    return failure
 
 
 def _check_1_read_canonical(
@@ -252,7 +284,7 @@ def _check_7_heartbeats(
 ) -> tuple[Failure | None, list[dict[str, Any]]]:
     """First record that breaks SPEC §5 check 7, and the downtime found before it.
 
-    A `boot` record whose `oracle_ref` is not the hash of the given configuration line
+    A `boot` record whose `oracle_ref` is not the hash `_boot_hash_problem` requires of it
     fails. A record more than `2 × heartbeat_s` after the one before it fails, unless it is
     a `boot` record: then the gap is a `downtime` finding and not a failure (issue #47). A
     `heartbeat` whose `since_hb` is not the count `_decisions_counted` gives for it fails
@@ -265,8 +297,8 @@ def _check_7_heartbeats(
     counted = _decisions_counted(records)
     findings: list[dict[str, Any]] = []
     for i, (line, record) in enumerate(zip(lines, records, strict=True)):
-        if record["type"] == "boot" and record["oracle_ref"] != config.line_hash:
-            problem = "boot record does not hash the given boot configuration"
+        problem = _boot_hash_problem(record, config) if record["type"] == "boot" else None
+        if problem is not None:
             return Failure(7, line.file, line.number, problem), findings
         if counted[i] is not None and record["since_hb"] != counted[i]:
             problem = "since_hb is not the decisions since the last heartbeat or boot record"
@@ -279,6 +311,21 @@ def _check_7_heartbeats(
             return Failure(7, line.file, line.number, problem), findings
         findings.append(_downtime(records[i - 1], record, gap_us))
     return _stale(lines[-1], records[-1], limit_us, now), findings
+
+
+def _boot_hash_problem(boot: dict[str, Any], config: BootConfig) -> str | None:
+    """Return why a `boot` record's `oracle_ref` is not a hash of the configuration, or None.
+
+    An `R_BOOT` record carries the hash of the line given. An `R_BOOT_TRUNCATED` record
+    carries the hash of that line with a count from 1 to the longest record line in place
+    of its final 0 (issue #82). Does not say which count it was, and reads no other field.
+    """
+    if boot["reason"] == "R_BOOT_TRUNCATED":
+        if boot["oracle_ref"] not in config.truncated_hashes:
+            return "truncated boot record does not hash the configuration with a count it may carry"
+    elif boot["oracle_ref"] != config.line_hash:
+        return "boot record does not hash the given boot configuration"
+    return None
 
 
 def _decisions_counted(records: list[dict[str, Any]]) -> list[int | None]:

@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 72563ee..a47411d 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -574,7 +574,7 @@ def _tail_of(fd: int) -> tuple[list[bytes], bytes]:
+     if not newline:
+         raise LogUnavailable("the log file holds no complete line; a log never re-genesises")
+     _require_torn(fragment)
+-    lines = body.split(b"\n")
++    lines = [line for line in body.split(b"\n") if line]
+     if start > 0:
+         lines = lines[1:]
+     return lines[-BOOT_VERIFY_LINES:], fragment

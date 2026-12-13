@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index f90e6a4..7680061 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -294,7 +294,7 @@ class Log:
+             heartbeat_s=self._heartbeat_s,
+             anchor_max_s=self._anchor_max_s,
+             anchor_every=self._anchor_every,
+-            truncated_bytes=truncated_bytes,
++            truncated_bytes=0,
+         )
+         return {
+             "actor": self._actor,

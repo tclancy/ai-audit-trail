@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 925df11..1539701 100644
+index f90e6a4..8f266d5 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -244,8 +244,6 @@ class Log:
+@@ -447,8 +447,6 @@ class Log:
+         head = _read_head_fd(fd)
+         if head is None:
              raise LogUnavailable("the log has no head")
-         if self._head is None:
-             self._head, self._head_hash = head
--        elif head[1] != self._head_hash:
+-        if head[1] != self._head_hash:
 -            raise LogUnavailable("the log head on disk is not the one this writer last wrote")
          return head[0]
  
-     def _signed_line(
+     def _verified_head(self, fd: int) -> tuple[Record, int]:

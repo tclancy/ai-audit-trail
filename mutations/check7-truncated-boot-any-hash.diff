@@ -1,0 +1,14 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 84afa25..daa6cc7 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -321,8 +321,7 @@ def _boot_hash_problem(boot: dict[str, Any], config: BootConfig) -> str | None:
+     of its final 0 (issue #82). Does not say which count it was, and reads no other field.
+     """
+     if boot["reason"] == "R_BOOT_TRUNCATED":
+-        if boot["oracle_ref"] not in config.truncated_hashes:
+-            return "truncated boot record does not hash the configuration with a count it may carry"
++        return None
+     elif boot["oracle_ref"] != config.line_hash:
+         return "boot record does not hash the given boot configuration"
+     return None

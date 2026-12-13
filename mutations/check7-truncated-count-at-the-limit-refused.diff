@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+index 2e85ce0..ea9f0fc 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
++++ b/packages/audittrail-verify/src/audittrail_verify/bootconfig.py
+@@ -87,7 +87,7 @@ def _truncated_hashes(stem: bytes) -> frozenset[str]:
+     fragment a `Log` discards is the longest record line (SPEC §4), so no boot carries a
+     count outside this range. Does not include the count 0.
+     """
+-    return frozenset(_hash_of(stem + str(n).encode("ascii")) for n in range(1, MAX_LINE_BYTES + 1))
++    return frozenset(_hash_of(stem + str(n).encode("ascii")) for n in range(1, MAX_LINE_BYTES))
+ 
+ 
+ def _hash_of(data: bytes) -> str:

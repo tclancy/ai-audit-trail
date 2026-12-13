@@ -30,6 +30,8 @@ func (g *generator) positiveVectors() []vector {
 		g.heartbeatAfterRestartVector(),
 		g.heartbeatCountsVector(),
 		g.heartbeatAfterRotationVector(),
+		g.bootTruncatedVector("boot-truncated", 1),
+		g.bootTruncatedVector("boot-truncated-at-limit", maxLineBytes),
 	}
 }
 
@@ -92,6 +94,27 @@ func (g *generator) restartVector() vector {
 	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
 	c.commit(f, g.keys[kidGate1].priv, domainRecord)
 	return positive("restart", c)
+}
+
+// restartCutting is genesis, a decision, a second boot record with the given
+// reason that hashes the configuration line with a truncated_bytes count of
+// n, and a decision under the second boot id. The bytes cut off are not in
+// the log: only the count is, inside the hash (issue #82).
+func (g *generator) restartCutting(reason string, n int) *chain {
+	c := g.newChain()
+	c.boot()
+	c.decision(true)
+	c.add("boot", c.truncatedBootFields(reason, n))
+	f := c.next("decision", decisionFields(true))
+	f["boot"], f["mono"] = secondBootULID, int64(1_000_000_000)
+	c.commit(f, g.keys[kidGate1].priv, domainRecord)
+	return c
+}
+
+// bootTruncatedVector is restartCutting with R_BOOT_TRUNCATED and a count a
+// boot may carry: from 1 to the longest record line.
+func (g *generator) bootTruncatedVector(name string, n int) vector {
+	return positive(name, g.restartCutting("R_BOOT_TRUNCATED", n))
 }
 
 // heartbeatLimit is 2 x heartbeat_s for bootConfig: the longest two

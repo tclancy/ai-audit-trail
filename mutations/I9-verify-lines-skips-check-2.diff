@@ -1,0 +1,15 @@
+diff --git a/packages/audittrail-verify/src/audittrail_verify/checks.py b/packages/audittrail-verify/src/audittrail_verify/checks.py
+index 84afa25..e79992d 100644
+--- a/packages/audittrail-verify/src/audittrail_verify/checks.py
++++ b/packages/audittrail-verify/src/audittrail_verify/checks.py
+@@ -115,9 +115,7 @@ def verify_lines(raw_lines: list[bytes], keyring: Keyring) -> Failure | None:
+         except NotCanonical as e:
+             return Failure(1, "", number, str(e))
+         lines.append(Line("", number, raw))
+-    failure = _check_2_schema(lines, records)
+-    if failure is None:
+-        failure = _check_3_seq(lines, records)
++    failure = _check_3_seq(lines, records)
+     if failure is None:
+         failure = _check_4_prev(lines, records)
+     if failure is None:
