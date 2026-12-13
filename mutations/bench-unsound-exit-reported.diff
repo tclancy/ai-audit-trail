@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index d50e26f..a609678 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -102,8 +102,6 @@ def problem_with(returncode: int, stdout: bytes, records: int) -> str | None:
+         return "the verifier's report lacks a field"
+     if returncode != report["exit"]:
+         return f"the verifier exited {returncode} and its report says {report['exit']}"
+-    if returncode not in SOUND_EXITS:
+-        return f"the verifier exited {returncode}; {_failure_named(report)}"
+     if report["failures"] != [] or report["first_failing_check"] is not None:
+         return "the verifier reports a failure"
+     if report["prefix_unverified"] is not False:
