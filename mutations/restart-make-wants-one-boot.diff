@@ -1,0 +1,13 @@
+diff --git a/Makefile b/Makefile
+index 173e5ca..f66e3fa 100644
+--- a/Makefile
++++ b/Makefile
+@@ -120,7 +120,7 @@ restart:
+ 	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+ 	  && sh deploy/restart-gate.sh \
+ 	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+-	  && $(COMPOSE) run --rm --no-deps verifier sh /app/deploy/skeleton-verify.sh 2 2; rc=$$?; \
++	  && $(COMPOSE) run --rm --no-deps verifier sh /app/deploy/skeleton-verify.sh 1 2; rc=$$?; \
+ 	  $(COMPOSE) down --volumes; exit $$rc
+ 
+ # M1 demo, five scenes (demo/demo.sh). The gate boots with no oracle file; then each step

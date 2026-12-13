@@ -1,0 +1,16 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 9d29202..dfbf5b4 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -271,11 +271,6 @@ def _store_seed(path: Path, seed: bytes) -> None:
+             os.fsync(fd)
+         finally:
+             os.close(fd)
+-        directory = os.open(Path(path).parent, os.O_RDONLY)
+-        try:
+-            os.fsync(directory)
+-        finally:
+-            os.close(directory)
+     except (OSError, ValueError) as e:
+         raise LogUnavailable(f"cannot store the dev seed file: {e}") from e
+     if written != len(seed):

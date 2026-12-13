@@ -1,13 +1,13 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index c8d9298..3d82207 100644
+index 9d29202..3992e52 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -240,7 +240,7 @@ def open_gate(
-     is down. Reads `reasons_path` once, before anything is written: a gate with no readable
-     reasons file does not boot.
+@@ -333,7 +333,7 @@ def open_gate(
+     Reads `reasons_path` once, before anything is written: a gate with no readable reasons
+     file does not boot.
      """
--    if _holds_a_log(Path(directory), log_id):
-+    if any(Path(directory).glob(f"{log_id}.*.jsonl")):
-         raise LogUnavailable(f"a log for {log_id} exists; a dev gate boots from genesis only")
+-    has_log = _holds_a_log(Path(directory), log_id)
++    has_log = any(Path(directory).glob(f"{log_id}.*.jsonl"))
      reasons = Reasons.load(reasons_path)
-     seed = os.urandom(32)
+     seed = _dev_seed(Path(seed_path), log_id, has_log)
+     signer = SoftwareSigner(KID, seed)

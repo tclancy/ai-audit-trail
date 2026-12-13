@@ -1,0 +1,13 @@
+diff --git a/deploy/restart-gate.sh b/deploy/restart-gate.sh
+index 0f4720c..a608090 100644
+--- a/deploy/restart-gate.sh
++++ b/deploy/restart-gate.sh
+@@ -21,7 +21,7 @@ fi
+ healthy=$(date +%s) || exit 1
+ took=$((healthy - killed))
+ echo "restart: gate healthy $took s after the kill"
+-if [ "$took" -ge "$LIMIT_S" ]; then
++if [ "$took" -gt "$LIMIT_S" ]; then
+   echo "restart: that is not under $LIMIT_S s" >&2
+   exit 1
+ fi

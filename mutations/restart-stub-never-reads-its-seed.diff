@@ -1,0 +1,14 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 9d29202..4f45cd5 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -291,9 +291,6 @@ def _dev_seed(path: Path, log_id: str, has_log: bool) -> bytes:
+     nothing is stored. With a log and no seed file this raises `LogUnavailable`: a new
+     seed would sign lines the log's keyring refuses. Keeps no other copy of the seed.
+     """
+-    stored = _stored_seed(path)
+-    if stored is not None:
+-        return stored
+     if has_log:
+         raise LogUnavailable(
+             f"a log for {log_id} exists and its seed file does not; "

@@ -1,0 +1,13 @@
+diff --git a/deploy/restart-gate.sh b/deploy/restart-gate.sh
+index 0f4720c..dd507d8 100644
+--- a/deploy/restart-gate.sh
++++ b/deploy/restart-gate.sh
+@@ -13,7 +13,7 @@ COMPOSE="docker compose -f deploy/compose.yml"
+ 
+ killed=$(date +%s) || exit 1
+ $COMPOSE kill --signal SIGKILL gate-stub || exit 1
+-if ! $COMPOSE up --detach --wait --wait-timeout "$LIMIT_S" gate-stub; then
++if ! $COMPOSE up --detach --wait gate-stub; then
+   echo "restart: the gate was not healthy within $LIMIT_S s of being started again" >&2
+   $COMPOSE logs --tail 20 gate-stub >&2
+   exit 1

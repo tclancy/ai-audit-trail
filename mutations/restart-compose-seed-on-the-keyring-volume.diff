@@ -1,0 +1,13 @@
+diff --git a/deploy/compose.yml b/deploy/compose.yml
+index 0bbd7ad..674c3d0 100644
+--- a/deploy/compose.yml
++++ b/deploy/compose.yml
+@@ -21,7 +21,7 @@ services:
+       AUDITTRAIL_DEV: "1"
+       GATE_LOG_DIR: /log
+       GATE_KEYRING: /keyring/keyring.json
+-      GATE_SEED: /seed/gate.seed
++      GATE_SEED: /keyring/gate.seed
+       GATE_LOG_ID: skeleton
+       GATE_ORACLE: /app/deploy/oracle.json
+       GATE_REASONS: /app/spec/reasons.txt
