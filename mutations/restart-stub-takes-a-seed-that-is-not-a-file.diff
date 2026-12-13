@@ -1,13 +1,13 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..de91382 100644
+index 48f2dc5..ecbdcdf 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -249,7 +249,7 @@ def _stored_seed(path: Path) -> bytes | None:
+@@ -269,7 +269,7 @@ def _stored_seed(path: Path) -> bytes | None:
          raise LogUnavailable(f"the dev seed file cannot be read: {e}") from e
      finally:
          os.close(fd)
 -    if not stat.S_ISREG(status.st_mode) or status.st_mode & 0o077:
 +    if status.st_mode & 0o077:
          raise LogUnavailable("the dev seed file is not a regular file private to its owner")
-     if len(data) != SEED_BYTES:
-         raise LogUnavailable(f"the dev seed file does not hold {SEED_BYTES} bytes")
+     if status.st_uid != os.geteuid():
+         raise LogUnavailable("the dev seed file is not owned by the user the gate runs as")

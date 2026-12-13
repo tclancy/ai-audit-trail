@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..8df9aca 100644
+index 48f2dc5..0d66c4d 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -265,7 +265,7 @@ def _store_seed(path: Path, seed: bytes) -> None:
+@@ -287,7 +287,7 @@ def _store_seed(path: Path, seed: bytes) -> None:
      `_stored_seed` refuses a short one.
      """
      try:

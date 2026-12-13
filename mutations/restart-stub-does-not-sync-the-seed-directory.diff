@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..dfbf5b4 100644
+index 48f2dc5..f31d77f 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -271,11 +271,6 @@ def _store_seed(path: Path, seed: bytes) -> None:
+@@ -293,11 +293,6 @@ def _store_seed(path: Path, seed: bytes) -> None:
              os.fsync(fd)
          finally:
              os.close(fd)

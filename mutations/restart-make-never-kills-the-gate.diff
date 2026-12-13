@@ -1,8 +1,8 @@
 diff --git a/Makefile b/Makefile
-index 173e5ca..cef0351 100644
+index 89a0b03..2d29388 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -118,7 +118,6 @@ restart:
+@@ -119,7 +119,6 @@ restart:
  	$(COMPOSE) down --volumes --remove-orphans
  	$(COMPOSE) up --build --detach --wait gate-stub \
  	  && $(COMPOSE) run --rm --no-deps consumer-stub \

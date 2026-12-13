@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..5c4fbb4 100644
+index 48f2dc5..fa1219b 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -337,8 +337,7 @@ def open_gate(
+@@ -364,8 +364,7 @@ def open_gate(
      reasons = Reasons.load(reasons_path)
      seed = _dev_seed(Path(seed_path), log_id, has_log)
      signer = SoftwareSigner(KID, seed)

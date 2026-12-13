@@ -1,9 +1,9 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..58ff6f6 100644
+index 48f2dc5..c3f82f8 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -239,7 +239,7 @@ def _stored_seed(path: Path) -> bytes | None:
-     if not os.path.lexists(path):
+@@ -259,7 +259,7 @@ def _stored_seed(path: Path) -> bytes | None:
+     if not _seed_file_is_there(path):
          return None
      try:
 -        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)

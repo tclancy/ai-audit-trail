@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..3992e52 100644
+index 48f2dc5..b45a3f4 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -333,7 +333,7 @@ def open_gate(
+@@ -360,7 +360,7 @@ def open_gate(
      Reads `reasons_path` once, before anything is written: a gate with no readable reasons
      file does not boot.
      """

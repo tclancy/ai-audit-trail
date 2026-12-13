@@ -1,8 +1,8 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 9d29202..da840b5 100644
+index 48f2dc5..dbdb16f 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -268,7 +268,6 @@ def _store_seed(path: Path, seed: bytes) -> None:
+@@ -290,7 +290,6 @@ def _store_seed(path: Path, seed: bytes) -> None:
          fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
          try:
              written = os.write(fd, seed)
