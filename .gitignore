@@ -4,6 +4,7 @@ spec/vectors.regen/
 spec/vectors.regen.sha256
 tools/vectors-go/vectors-go
 runs/
+.bench/
 *.sqlite
 deploy/.keys/
 _to_delete/

@@ -6,13 +6,15 @@ It generates every vector in SPEC §11 from the published seeds in `spec/test-se
 
 ```
 make vectors                       # rm -rf spec/vectors spec/vectors.sha256, then regenerate
-go run . --out <dir>               # the only interface; writes <dir>/ and <dir>.sha256
+go run . --out <dir>               # the vectors; writes <dir>/ and <dir>.sha256
+go run . --fixture <dir> --records <n> --seed <file>   # a log of n records for `make bench`
 go test ./...                      # checks the output with an independent minimal checker
 ```
 
 - `--out` must not exist or must be empty. The tool never deletes or overwrites anything.
 - It reads seeds from `<dir>/../test-seed.txt` and writes the manifest to `<dir>.sha256`, with paths relative to `<dir>/..`.
 - `<dir>/README.md` (the layout description) is generated from `vectors_readme.md`.
+- `--fixture` writes one log file, `keyring.json`, `boot-config.txt` and `vector.now` into a directory that must not exist or must be empty: a genesis `boot`, then decisions with a `heartbeat` as every 60th record. It is the input of the verifier benchmark (SPEC §12.8), never calls fsync, is not a vector, and is never written under `spec/`. `--out` and `--fixture` are not given together.
 
 Rules:
 - Dependencies: `github.com/gowebpki/jcs` (RFC 8785, pinned in `go.mod`, checked by `go.sum`) and the standard library (`crypto/ed25519`, `crypto/sha256`). Nothing else.
