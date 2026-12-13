@@ -33,7 +33,12 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     (tmp_path / "log").mkdir()
     (tmp_path / "oracle.json").write_bytes(b'{"acct-1":100}\n')
     return open_gate(
-        tmp_path / "log", tmp_path / "keyring.json", LOG_ID, tmp_path / "oracle.json", REASONS
+        tmp_path / "log",
+        tmp_path / "keyring.json",
+        LOG_ID,
+        tmp_path / "oracle.json",
+        REASONS,
+        seed_path=tmp_path / "gate.seed",
     )
 
 

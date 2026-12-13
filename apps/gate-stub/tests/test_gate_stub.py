@@ -9,9 +9,10 @@ from __future__ import annotations
 import hashlib
 import http.client
 import os
+import stat
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -86,7 +87,12 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Gate:
     (tmp_path / "log").mkdir()
     (tmp_path / "oracle.json").write_bytes(ORACLE_FILE)
     return open_gate(
-        tmp_path / "log", tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json", REASONS
+        tmp_path / "log",
+        tmp_path / "keyring.json",
+        "skeleton",
+        tmp_path / "oracle.json",
+        REASONS,
+        seed_path=tmp_path / "gate.seed",
     )
 
 
@@ -213,7 +219,12 @@ def test_the_gate_cannot_open_outside_dev(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.delenv("AUDITTRAIL_DEV", raising=False)
     with pytest.raises(RuntimeError):
         open_gate(
-            tmp_path, tmp_path / "keyring.json", "skeleton", tmp_path / "oracle.json", REASONS
+            tmp_path,
+            tmp_path / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
+            seed_path=tmp_path / "gate.seed",
         )
 
 
@@ -291,33 +302,20 @@ def test_over_http_an_oversized_body_is_413_and_not_logged(
     assert log_lines(tmp_path) == 1
 
 
-def test_the_gate_writes_the_keyring_and_nothing_else_beside_it(gate: Gate, tmp_path: Path) -> None:
-    """Beside the oracle file the test put there, the keyring's directory holds the keyring and
-    the log directory only: no seed, no sidecar."""
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["keyring.json", "log", "oracle.json"]
+def test_the_gate_writes_the_seed_the_keyring_and_nothing_else_beside_them(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """Beside the oracle file the test put there, the directory holds the seed file, the
+    keyring and the log directory only, and the log directory holds the log only."""
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "gate.seed",
+        "keyring.json",
+        "log",
+        "oracle.json",
+    ]
     assert sorted(p.name for p in (tmp_path / "log").iterdir()) == [
         "skeleton.0000000000000000.jsonl"
     ]
-
-
-def test_a_second_gate_on_the_same_log_is_refused_and_leaves_the_keyring_alone(
-    gate: Gate, tmp_path: Path
-) -> None:
-    """A per-boot key cannot adopt an existing log: the second boot is refused before it draws
-    a key, the first keyring still verifies the first receipt, and the log did not grow."""
-    receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
-    before = (tmp_path / "keyring.json").read_bytes()
-    with pytest.raises(LogUnavailable, match="genesis only"):
-        open_gate(
-            tmp_path / "log",
-            tmp_path / "keyring.json",
-            "skeleton",
-            tmp_path / "oracle.json",
-            REASONS,
-        )
-    assert (tmp_path / "keyring.json").read_bytes() == before
-    Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
-    assert log_lines(tmp_path) == 2
 
 
 @pytest.mark.parametrize(
@@ -341,9 +339,9 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
 ) -> None:
     """Missing, lacking the gate's own reasons, lacking only `R_HEARTBEAT` (issue #71), or
     malformed: each raises its own error and no log file is left behind. A file `Reasons`
-    refuses leaves no keyring either; one the log refuses leaves the keyring written for
-    it, which names a key nothing was signed with. Does not accept one case's error for
-    another."""
+    refuses leaves no seed and no keyring either; one the log refuses leaves the seed and
+    the keyring written for it, a key nothing was signed with. Does not accept one case's
+    error for another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     reasons_path = tmp_path / "reasons.txt"
@@ -356,16 +354,18 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
             "skeleton",
             tmp_path / "oracle.json",
             reasons_path,
+            seed_path=tmp_path / "gate.seed",
         )
     assert type(caught.value) is error
     assert not list((tmp_path / "log").iterdir())
     assert (tmp_path / "keyring.json").exists() == (error is LogUnavailable)
+    assert (tmp_path / "gate.seed").exists() == (error is LogUnavailable)
 
 
-def test_a_log_directory_that_cannot_be_listed_leaves_no_keyring(
+def test_a_log_directory_that_cannot_be_listed_leaves_no_seed_and_no_keyring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A missing directory is refused before the keyring is written."""
+    """A missing directory is refused before the seed or the keyring is written."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     with pytest.raises(LogUnavailable, match="cannot read the log directory"):
         open_gate(
@@ -374,8 +374,10 @@ def test_a_log_directory_that_cannot_be_listed_leaves_no_keyring(
             "skeleton",
             tmp_path / "oracle.json",
             REASONS,
+            seed_path=tmp_path / "gate.seed",
         )
     assert not (tmp_path / "keyring.json").exists()
+    assert not (tmp_path / "gate.seed").exists()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root lists a directory whatever its mode")
@@ -383,10 +385,11 @@ def test_a_second_gate_that_cannot_list_the_log_directory_leaves_the_keyring_alo
     gate: Gate, tmp_path: Path
 ) -> None:
     """The log is there and its directory cannot be listed. That is not a directory without
-    a log: the second boot is refused, and the keyring that verifies the log is still the
-    one on disk."""
+    a log: the second boot is refused, and the seed and the keyring that verifies the log
+    are still the ones on disk."""
     receipt = Record.from_line(gate.decide(cart("acct-1", 100)))
     before = (tmp_path / "keyring.json").read_bytes()
+    seed_before = (tmp_path / "gate.seed").read_bytes()
     (tmp_path / "log").chmod(0o000)
     try:
         with pytest.raises(LogUnavailable, match="cannot read the log directory"):
@@ -396,17 +399,20 @@ def test_a_second_gate_that_cannot_list_the_log_directory_leaves_the_keyring_alo
                 "skeleton",
                 tmp_path / "oracle.json",
                 REASONS,
+                seed_path=tmp_path / "gate.seed",
             )
     finally:
         (tmp_path / "log").chmod(0o700)
     assert (tmp_path / "keyring.json").read_bytes() == before
+    assert (tmp_path / "gate.seed").read_bytes() == seed_before
     Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
 
 
 def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The keyring path is in a directory that does not exist: no keyring, and no log file."""
+    """The keyring path is in a directory that does not exist: no keyring, and no log file.
+    The seed was stored first and stays: the next start uses it."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     with pytest.raises(FileNotFoundError):
@@ -416,6 +422,7 @@ def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
             "skeleton",
             tmp_path / "oracle.json",
             REASONS,
+            seed_path=tmp_path / "gate.seed",
         )
     assert not list((tmp_path / "log").iterdir())
 
@@ -545,7 +552,12 @@ def test_an_oracle_path_with_a_nul_byte_is_unavailable(
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     gate = open_gate(
-        tmp_path / "log", tmp_path / "keyring.json", "skeleton", Path("a\x00b"), REASONS
+        tmp_path / "log",
+        tmp_path / "keyring.json",
+        "skeleton",
+        Path("a\x00b"),
+        REASONS,
+        seed_path=tmp_path / "gate.seed",
     )
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
 
@@ -748,3 +760,335 @@ def test_a_refused_heartbeat_is_still_due(
     assert types_logged(tmp_path) == ["boot"]
     gate.heartbeat_if_due()
     assert types_logged(tmp_path) == ["boot", "heartbeat"]
+
+
+# --- the dev seed, and a gate that boots onto its own log (TASKS.md "Fast restart") ----
+
+
+def reopened(tmp_path: Path, reasons: Path = REASONS) -> Gate:
+    """Open a gate on the directories the `gate` fixture used, as a restarted process does."""
+    return open_gate(
+        tmp_path / "log",
+        tmp_path / "keyring.json",
+        "skeleton",
+        tmp_path / "oracle.json",
+        reasons,
+        seed_path=tmp_path / "gate.seed",
+    )
+
+
+def state_of(tmp_path: Path) -> dict[str, bytes]:
+    """The bytes of the seed, the keyring and every log file, by name."""
+    files = [tmp_path / "gate.seed", tmp_path / "keyring.json", *(tmp_path / "log").iterdir()]
+    return {f.name: f.read_bytes() for f in files if f.is_file()}
+
+
+def test_a_gate_restarted_on_its_own_log_goes_on_under_the_same_key(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """A second gate on the same directories writes a boot record at the next `seq` and
+    decides again. The seed and the keyring are byte for byte what the first gate left, both
+    receipts verify under that keyring, and the verifier fails no check on the whole log."""
+    first = Record.from_line(gate.decide(cart("acct-1", 100)))
+    before = state_of(tmp_path)
+    second = Record.from_line(reopened(tmp_path).decide(cart("acct-1", 100)))
+    after = state_of(tmp_path)
+    assert (after["gate.seed"], after["keyring.json"]) == (
+        before["gate.seed"],
+        before["keyring.json"],
+    )
+    assert (first.seq, second.seq) == (1, 3)
+    keyring = Keyring.load(tmp_path / "keyring.json")
+    keyring.check_record_signature(first)
+    keyring.check_record_signature(second)
+    report = verified([tmp_path / "log" / "skeleton.0000000000000000.jsonl"], tmp_path)
+    assert (report["first_failing_check"], report["failures"], report["records"]) == (None, [], 4)
+    assert report["prefix_unverified"] is False
+    lines = (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes().split(b"\n")
+    assert [Record.from_line(line).type for line in lines[:-1]] == [
+        "boot",
+        "decision",
+        "boot",
+        "decision",
+    ]
+
+
+def test_the_seed_file_is_32_bytes_only_its_owner_can_read(gate: Gate, tmp_path: Path) -> None:
+    """Mode 0600, a regular file, exactly the seed."""
+    seed = tmp_path / "gate.seed"
+    assert seed.is_file()
+    assert not seed.is_symlink()
+    assert len(seed.read_bytes()) == 32
+    assert seed.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_seed_is_in_no_other_file_the_gate_writes(gate: Gate, tmp_path: Path) -> None:
+    """Not raw, not as hex and not as base64, in the keyring or in the log."""
+    import base64
+
+    gate.decide(cart("acct-1", 100))
+    seed = (tmp_path / "gate.seed").read_bytes()
+    others = state_of(tmp_path)
+    del others["gate.seed"]
+    assert len(others) == 2
+    for data in others.values():
+        assert seed not in data
+        assert seed.hex().encode("ascii") not in data.lower()
+        assert base64.b64encode(seed) not in data
+        assert base64.b64encode(seed).rstrip(b"=") not in data
+
+
+def test_a_log_whose_seed_file_is_gone_is_not_opened_and_no_seed_is_drawn(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """A log with no seed is a log whose key this gate does not hold. Drawing a new one
+    would sign lines the keyring refuses, so nothing is written and no seed file appears."""
+    gate.decide(cart("acct-1", 100))
+    (tmp_path / "gate.seed").unlink()
+    before = state_of(tmp_path)
+    with pytest.raises(
+        LogUnavailable, match="a log for skeleton exists and its seed file does not"
+    ):
+        reopened(tmp_path)
+    assert state_of(tmp_path) == before
+    assert not (tmp_path / "gate.seed").exists()
+
+
+def test_a_log_is_not_opened_with_another_seed(gate: Gate, tmp_path: Path) -> None:
+    """32 other bytes in the seed file are another key: the boot record it would sign does
+    not verify under the log's keyring, so nothing is written and the keyring stays."""
+    gate.decide(cart("acct-1", 100))
+    seed = tmp_path / "gate.seed"
+    seed.write_bytes(bytes(32))
+    before = state_of(tmp_path)
+    with pytest.raises(LogUnavailable, match="boot record would not verify under the keyring"):
+        reopened(tmp_path)
+    assert state_of(tmp_path) == before
+
+
+def as_31_bytes(seed: Path) -> None:
+    """Leave a seed file one byte short."""
+    seed.write_bytes(bytes(31))
+    seed.chmod(0o600)
+
+
+def as_33_bytes(seed: Path) -> None:
+    """Leave a seed file one byte long."""
+    seed.write_bytes(bytes(33))
+    seed.chmod(0o600)
+
+
+def as_empty(seed: Path) -> None:
+    """Leave an empty seed file."""
+    seed.write_bytes(b"")
+    seed.chmod(0o600)
+
+
+def as_a_directory(seed: Path) -> None:
+    """Leave a directory where the seed file goes."""
+    seed.mkdir()
+
+
+def as_a_symlink(seed: Path) -> None:
+    """Leave a link to a good 32-byte file where the seed file goes."""
+    target = seed.with_name("elsewhere.seed")
+    target.write_bytes(os.urandom(32))
+    target.chmod(0o600)
+    seed.symlink_to(target)
+
+
+def as_a_fifo(seed: Path) -> None:
+    """Leave a named pipe with no writer where the seed file goes."""
+    os.mkfifo(seed, 0o600)
+
+
+def as_group_readable(seed: Path) -> None:
+    """Leave a 32-byte seed file its group can read."""
+    seed.write_bytes(os.urandom(32))
+    seed.chmod(0o640)
+
+
+def as_world_readable(seed: Path) -> None:
+    """Leave a 32-byte seed file anyone can read."""
+    seed.write_bytes(os.urandom(32))
+    seed.chmod(0o604)
+
+
+UNUSABLE_SEEDS = [
+    as_31_bytes,
+    as_33_bytes,
+    as_empty,
+    as_a_directory,
+    as_a_symlink,
+    as_a_fifo,
+    as_group_readable,
+    as_world_readable,
+]
+
+
+@pytest.mark.parametrize("leave", UNUSABLE_SEEDS)
+def test_a_seed_file_that_is_not_a_private_32_byte_file_starts_no_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave: Callable[[Path], None]
+) -> None:
+    """With no log yet: the gate neither uses such a file nor replaces it. No keyring is
+    written and no log file is created."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    leave(tmp_path / "gate.seed")
+    with pytest.raises(LogUnavailable, match="the dev seed file"):
+        reopened(tmp_path)
+    assert not list((tmp_path / "log").iterdir())
+    assert not (tmp_path / "keyring.json").exists()
+
+
+@pytest.mark.parametrize("leave", UNUSABLE_SEEDS)
+def test_a_seed_file_that_is_not_a_private_32_byte_file_opens_no_existing_log(
+    gate: Gate, tmp_path: Path, leave: Callable[[Path], None]
+) -> None:
+    """With a log: the same refusal, and the log and the keyring are untouched."""
+    gate.decide(cart("acct-1", 100))
+    (tmp_path / "gate.seed").unlink()
+    leave(tmp_path / "gate.seed")
+    log_before = (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes()
+    keyring_before = (tmp_path / "keyring.json").read_bytes()
+    with pytest.raises(LogUnavailable, match="the dev seed file"):
+        reopened(tmp_path)
+    assert (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes() == log_before
+    assert (tmp_path / "keyring.json").read_bytes() == keyring_before
+
+
+def test_a_seed_left_by_a_start_that_failed_is_used_and_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first start the log refuses leaves a seed and no log. The next start does not draw
+    another: it uses that seed, writes the keyring for it, and the log verifies."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    (tmp_path / "oracle.json").write_bytes(ORACLE_FILE)
+    lacking = tmp_path / "reasons.txt"
+    lacking.write_bytes(b"[v=1]\nR_ORACLE_MATCH\n")
+    with pytest.raises(LogUnavailable):
+        reopened(tmp_path, lacking)
+    seed = (tmp_path / "gate.seed").read_bytes()
+    receipt = Record.from_line(reopened(tmp_path).decide(cart("acct-1", 100)))
+    assert (tmp_path / "gate.seed").read_bytes() == seed
+    Keyring.load(tmp_path / "keyring.json").check_record_signature(receipt)
+    report = verified([tmp_path / "log" / "skeleton.0000000000000000.jsonl"], tmp_path)
+    assert (report["first_failing_check"], report["records"]) == (None, 2)
+
+
+def test_two_logs_started_apart_do_not_share_a_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each genesis with no seed file draws its own 32 bytes."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    seeds = []
+    for name in ("a", "b"):
+        home = tmp_path / name
+        (home / "log").mkdir(parents=True)
+        reopened(home)
+        seeds.append((home / "gate.seed").read_bytes())
+    assert seeds[0] != seeds[1]
+    assert all(len(seed) == 32 for seed in seeds)
+
+
+def test_outside_dev_no_seed_and_no_keyring_are_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without `AUDITTRAIL_DEV=1` the signer refuses before anything is stored (I12)."""
+    monkeypatch.delenv("AUDITTRAIL_DEV", raising=False)
+    (tmp_path / "log").mkdir()
+    with pytest.raises(RuntimeError):
+        reopened(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["log"]
+    assert not list((tmp_path / "log").iterdir())
+
+
+def test_a_seed_that_cannot_be_stored_starts_no_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seed path is in a directory that does not exist: `LogUnavailable`, no keyring and
+    no log file. A key that would be lost at the next restart signs nothing."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    with pytest.raises(LogUnavailable, match="cannot store the dev seed file"):
+        open_gate(
+            tmp_path / "log",
+            tmp_path / "keyring.json",
+            "skeleton",
+            tmp_path / "oracle.json",
+            REASONS,
+            seed_path=tmp_path / "missing" / "gate.seed",
+        )
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["log"]
+    assert not list((tmp_path / "log").iterdir())
+
+
+def test_the_seed_is_on_disk_before_the_log_holds_a_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first two fsyncs of a first start are the seed file, holding its 32 bytes, and
+    then its directory, both before the log has a file. A crash after that leaves a seed
+    with no log, never a log with no seed. Does not show the bytes reached the device."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    seen: list[tuple[str, int, bool]] = []
+    real_fsync = os.fsync
+
+    def watch(fd: int) -> None:
+        """Note what is synced and whether the log has a file yet, then sync."""
+        status = os.fstat(fd)
+        kind = "dir" if stat.S_ISDIR(status.st_mode) else "file"
+        size = status.st_size if kind == "file" else 0
+        seen.append((kind, size, bool(list((tmp_path / "log").iterdir()))))
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", watch)
+    reopened(tmp_path)
+    assert seen[:2] == [("file", 32, False), ("dir", 0, False)]
+    assert any(log_there for _, _, log_there in seen[2:])
+
+
+def test_storing_a_seed_never_writes_over_a_file(tmp_path: Path) -> None:
+    """A file already at the path, of any content, is an error and keeps its bytes."""
+    seed = tmp_path / "gate.seed"
+    seed.write_bytes(b"kept")
+    with pytest.raises(LogUnavailable, match="cannot store the dev seed file"):
+        gate_stub._store_seed(seed, bytes(32))
+    assert seed.read_bytes() == b"kept"
+
+
+def test_storing_a_seed_never_writes_through_a_link(tmp_path: Path) -> None:
+    """A link at the path is an error whether or not it points at a file; nothing is
+    created where it points."""
+    seed = tmp_path / "gate.seed"
+    seed.symlink_to(tmp_path / "elsewhere.seed")
+    with pytest.raises(LogUnavailable, match="cannot store the dev seed file"):
+        gate_stub._store_seed(seed, bytes(32))
+    assert not (tmp_path / "elsewhere.seed").exists()
+
+
+def test_a_restart_reads_the_keyring_and_does_not_write_it(
+    gate: Gate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keyring of a log that exists is the log's: a restart never calls the writer, and
+    a keyring that names another key stops the boot instead of being replaced."""
+
+    def refuse(*args: object) -> None:
+        """Fail the test if the keyring writer is called."""
+        raise AssertionError("the keyring was written on a restart")
+
+    real_writer = gate_stub.write_dev_keyring
+    monkeypatch.setattr(gate_stub, "write_dev_keyring", refuse)
+    reopened(tmp_path)
+    monkeypatch.setattr(gate_stub, "write_dev_keyring", real_writer)
+    other = tmp_path / "other"
+    (other / "log").mkdir(parents=True)
+    reopened(other)
+    foreign = (other / "keyring.json").read_bytes()
+    (tmp_path / "keyring.json").write_bytes(foreign)
+    log_before = (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes()
+    with pytest.raises(LogUnavailable):
+        reopened(tmp_path)
+    assert (tmp_path / "keyring.json").read_bytes() == foreign
+    assert (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes() == log_before
