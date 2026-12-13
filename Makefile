@@ -98,8 +98,9 @@ bench: $(BENCH_DIR)/vector.now
 # M1 walking skeleton: build the image, bring the gate up and wait for its health check,
 # run the consumer's scenario once, then the verifier over the log; the verifier's verdict
 # is the exit code. Volumes are removed afterwards so every run starts from genesis with a
-# freshly drawn dev key. `run --no-deps`: without it compose recreates the (already healthy)
-# gate for the dependency, which is a second boot record the verifier step does not expect.
+# freshly drawn dev key. `run --no-deps`: the gate is already up and healthy, and a
+# run that started it again for the dependency would add a boot record the verifier step
+# does not expect.
 COMPOSE = docker compose -f deploy/compose.yml
 skeleton:
 	$(COMPOSE) down --volumes --remove-orphans

@@ -226,17 +226,37 @@ def _holds_a_log(directory: Path, log_id: str) -> bool:
     return any(name.startswith(f"{log_id}.") and name.endswith(".jsonl") for name in names)
 
 
+def _seed_file_is_there(path: Path) -> bool:
+    """Return whether anything, a dangling link included, is at the seed path.
+
+    Raises `LogUnavailable` when that cannot be told, as in a directory that cannot be
+    searched: a path that cannot be looked at is not taken for one with no file
+    (`os.path.lexists` answers False for one, which is why it is not used). Does not open
+    the file or follow a link.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        there = False
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"the dev seed file cannot be looked for: {e}") from e
+    else:
+        there = True
+    return there
+
+
 def _stored_seed(path: Path) -> bytes | None:
     """Return the 32 bytes of the dev seed file, or None when there is no file at `path`.
 
     Raises `LogUnavailable` for anything there that is not a regular file of exactly
-    `SEED_BYTES` bytes that only its owner can read or write: a link, a directory, another
-    length, or a mode with any group or other bit. Opens without following a link and
-    without blocking; a file that goes away between the look and the open is an error,
-    not an absence. Does not create, change or remove the file, and does not check that
-    the seed is the key of any log; the log's boot self-check does (I9).
+    `SEED_BYTES` bytes, owned by this process's user, that only its owner can read or
+    write: a link, a directory, a pipe, another length, another owner, or a mode with any
+    group or other bit. Opens without following a link and without blocking; a file that
+    goes away between the look and the open is an error, not an absence. Does not create,
+    change or remove the file, does not count its hard links, and does not check that the
+    seed is the key of any log; the log's boot self-check does (I9).
     """
-    if not os.path.lexists(path):
+    if not _seed_file_is_there(path):
         return None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -251,6 +271,8 @@ def _stored_seed(path: Path) -> bytes | None:
         os.close(fd)
     if not stat.S_ISREG(status.st_mode) or status.st_mode & 0o077:
         raise LogUnavailable("the dev seed file is not a regular file private to its owner")
+    if status.st_uid != os.geteuid():
+        raise LogUnavailable("the dev seed file is not owned by the user the gate runs as")
     if len(data) != SEED_BYTES:
         raise LogUnavailable(f"the dev seed file does not hold {SEED_BYTES} bytes")
     return data
@@ -325,7 +347,12 @@ def open_gate(
     under that keyring (I9), so another seed opens nothing. A directory that cannot be
     listed is refused before anything is written, so the seed and the keyring of a log
     this cannot see are not touched. A log that fails to boot leaves the seed and the
-    keyring behind, and the next start uses that seed. Takes no lock: two dev gates
+    keyring behind, and the next start uses that seed. It cannot tell that state from a
+    log that was lost: a seed file with no log beside it always starts a new log from
+    genesis under the old key, which the old keyring and every receipt signed before
+    still verify under, and a seed file put there before the first start is used as it
+    is. Keeping the log, and keeping others from writing the seed path, is the
+    operator's. Takes no lock: two dev gates
     started at once on one empty directory end with one seed, since the seed file is
     created exclusively and the loser is refused or reads the winner's. Does not read
     `oracle_path`:

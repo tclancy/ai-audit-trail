@@ -908,6 +908,18 @@ def as_group_readable(seed: Path) -> None:
     seed.chmod(0o640)
 
 
+def as_group_writable(seed: Path) -> None:
+    """Leave a 32-byte seed file its group can write and not read."""
+    seed.write_bytes(os.urandom(32))
+    seed.chmod(0o620)
+
+
+def as_world_writable(seed: Path) -> None:
+    """Leave a 32-byte seed file anyone can write and not read."""
+    seed.write_bytes(os.urandom(32))
+    seed.chmod(0o602)
+
+
 def as_world_readable(seed: Path) -> None:
     """Leave a 32-byte seed file anyone can read."""
     seed.write_bytes(os.urandom(32))
@@ -925,6 +937,8 @@ UNUSABLE_SEEDS = [
     (as_a_fifo, NOT_PRIVATE),
     (as_group_readable, NOT_PRIVATE),
     (as_world_readable, NOT_PRIVATE),
+    (as_group_writable, NOT_PRIVATE),
+    (as_world_writable, NOT_PRIVATE),
 ]
 """Each way to leave a seed file the gate must not use, with the refusal it must get."""
 
@@ -961,8 +975,8 @@ def test_a_seed_file_that_is_not_a_private_32_byte_file_opens_no_existing_log(
 
 
 def test_the_unusable_seeds_are_all_tried() -> None:
-    """The control for the two tests above: eight cases, three distinct refusals."""
-    assert len(UNUSABLE_SEEDS) == 8
+    """The control for the two tests above: ten cases, three distinct refusals."""
+    assert len(UNUSABLE_SEEDS) == 10
     assert len({refusal for _, refusal in UNUSABLE_SEEDS}) == 3
 
 
@@ -1114,3 +1128,132 @@ def test_a_seed_written_short_is_an_error(tmp_path: Path, monkeypatch: pytest.Mo
     assert len((tmp_path / "gate.seed").read_bytes()) == 31
     with pytest.raises(LogUnavailable, match=WRONG_LENGTH):
         gate_stub._stored_seed(tmp_path / "gate.seed")
+
+
+def test_a_seed_file_owned_by_another_user_is_not_used(
+    gate: Gate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mode 0600 says only the owner reads it; the owner must also be the gate's user. The
+    test cannot change a file's owner, so it changes who the process says it is."""
+    before = state_of(tmp_path)
+    monkeypatch.setattr(os, "geteuid", lambda: (tmp_path / "gate.seed").stat().st_uid + 1)
+    with pytest.raises(LogUnavailable, match="not owned by the user the gate runs as"):
+        reopened(tmp_path)
+    assert state_of(tmp_path) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches a directory whatever its mode")
+def test_a_seed_path_that_cannot_be_looked_at_is_not_a_missing_seed(tmp_path: Path) -> None:
+    """A seed directory that cannot be searched is its own refusal, with or without a log:
+    the gate does not say the file is absent, and so never goes on to draw one."""
+    home = tmp_path / "seed"
+    home.mkdir()
+    home.chmod(0o000)
+    try:
+        with pytest.raises(LogUnavailable, match="the dev seed file cannot be looked for"):
+            gate_stub._stored_seed(home / "gate.seed")
+    finally:
+        home.chmod(0o700)
+    assert gate_stub._stored_seed(home / "gate.seed") is None
+
+
+def test_a_seed_with_no_log_starts_a_new_log_under_the_same_key(gate: Gate, tmp_path: Path) -> None:
+    """The stated limit of a stored seed: when the log is gone and the seed is not, the
+    next start is a genesis under the old key, and the old keyring verifies both the new
+    log and a receipt from the lost one. Pinned so that a change to it is a decision."""
+    old = Record.from_line(gate.decide(cart("acct-1", 100)))
+    keyring_before = (tmp_path / "keyring.json").read_bytes()
+    (tmp_path / "log" / "skeleton.0000000000000000.jsonl").unlink()
+    new = Record.from_line(reopened(tmp_path).decide(cart("acct-1", 100)))
+    assert (tmp_path / "keyring.json").read_bytes() == keyring_before
+    assert (old.seq, new.seq) == (1, 1)
+    keyring = Keyring.load(tmp_path / "keyring.json")
+    keyring.check_record_signature(old)
+    keyring.check_record_signature(new)
+
+
+MAIN_ENV = {
+    "GATE_LOG_DIR": "log",
+    "GATE_KEYRING": "keyring.json",
+    "GATE_SEED": "gate.seed",
+    "GATE_LOG_ID": "skeleton",
+    "GATE_ORACLE": "oracle.json",
+    "GATE_PORT": "0",
+}
+"""What `main` reads, as names under the test's directory; `GATE_REASONS` is the committed file."""
+
+
+class NeverServes:
+    """Stands in for the HTTP server `main` starts: has an address and serves nothing."""
+
+    server_address = ("127.0.0.1", 8080)
+
+    def serve_forever(self) -> None:
+        """Return at once, as if the server had been stopped."""
+
+
+def set_main_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point every variable `main` reads at the test's directory, in dev, with no server."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    for name, value in MAIN_ENV.items():
+        monkeypatch.setenv(
+            name, value if name in ("GATE_LOG_ID", "GATE_PORT") else str(tmp_path / value)
+        )
+    monkeypatch.setenv("GATE_REASONS", str(REASONS))
+    monkeypatch.setattr(gate_stub, "serve", lambda gate, port: NeverServes())
+
+
+def seed_forms(seed: bytes) -> list[str]:
+    """The seed as text someone might print: hex in both cases, and base64."""
+    import base64
+
+    encoded = base64.b64encode(seed).decode("ascii")
+    return [seed.hex(), seed.hex().upper(), encoded, encoded.rstrip("=")]
+
+
+def test_main_stores_the_seed_where_it_is_told_and_prints_none_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`main` puts the seed at `GATE_SEED`, and what it writes to stdout and stderr holds
+    the seed in no form. Does not start a server."""
+    set_main_env(tmp_path, monkeypatch)
+    assert gate_stub.main() == 0
+    seed = (tmp_path / "gate.seed").read_bytes()
+    assert len(seed) == 32
+    printed = capfd.readouterr()
+    assert "gate-stub: skeleton on :8080" in printed.err
+    for form in seed_forms(seed):
+        assert form not in printed.out
+        assert form not in printed.err
+
+
+def test_main_without_a_seed_path_starts_no_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing `GATE_SEED` is a `KeyError`: there is no default place for a seed, beside
+    the keyring or anywhere else, and nothing is written."""
+    set_main_env(tmp_path, monkeypatch)
+    monkeypatch.delenv("GATE_SEED")
+    with pytest.raises(KeyError, match="GATE_SEED"):
+        gate_stub.main()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["log"]
+    assert not list((tmp_path / "log").iterdir())
+
+
+@pytest.mark.parametrize(("leave", "refusal"), UNUSABLE_SEEDS)
+def test_no_refusal_of_a_seed_file_prints_what_the_file_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave: Callable[[Path], None], refusal: str
+) -> None:
+    """The error for a seed file the gate will not use never carries the file's bytes."""
+    monkeypatch.setenv("AUDITTRAIL_DEV", "1")
+    (tmp_path / "log").mkdir()
+    seed = tmp_path / "gate.seed"
+    leave(seed)
+    held = seed.read_bytes() if seed.is_file() and not seed.is_symlink() else b""
+    with pytest.raises(LogUnavailable, match=refusal) as caught:
+        reopened(tmp_path)
+    if len(held) >= 16:
+        for form in seed_forms(held):
+            assert form not in str(caught.value)
+    assert str(caught.value).startswith("the dev seed file")
