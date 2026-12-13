@@ -1,5 +1,5 @@
 # Targets expect .venv/bin first on PATH, created by `uv sync` (see README).
-.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton scenes demo vectors vectors-test
+.PHONY: check hooks hooks-installed pr lint types docs test mutations grep skeleton scenes demo vectors vectors-test bench
 
 check: hooks-installed lint types docs test grep mutations
 
@@ -76,6 +76,24 @@ vectors:   # regenerates everything under spec/vectors plus spec/vectors.sha256;
 # the JSON-Schema job). Not part of `make check`, which needs no Go toolchain.
 vectors-test:
 	cd tools/vectors-go && go test -count=1 ./...
+
+# SPEC §12.8: times the verifier over a 100,000-record log and prints records per second.
+# Reports and does not gate: no speed fails it; a log that does not verify does. The log is
+# written once by the Go generator, which never calls fsync, into .bench/ (ignored by git)
+# and is reused while it is there: the generator renames the directory into place only
+# once it is whole. A generator changed since is not noticed; delete the .bench
+# directory to have the fixture written again. Needs Go only when it has to be written.
+# Not part of `make check`.
+BENCH_RECORDS = 100000
+BENCH_DIR = .bench/fixture-$(BENCH_RECORDS)
+BENCH_RUNNER ?= local
+$(BENCH_DIR)/vector.now:
+	@cd tools/vectors-go && go run . --fixture "$(CURDIR)/$(BENCH_DIR)" --records $(BENCH_RECORDS) --seed ../../spec/test-seed.txt
+
+bench: $(BENCH_DIR)/vector.now
+	@python tools/benchmark.py --keyring $(BENCH_DIR)/keyring.json --reasons spec/reasons.txt \
+	  --boot-config $(BENCH_DIR)/boot-config.txt --now "$$(cat $(BENCH_DIR)/vector.now)" \
+	  --records $(BENCH_RECORDS) --runner "$(BENCH_RUNNER)" $(BENCH_DIR)/*.jsonl
 
 # M1 walking skeleton: build the image, bring the gate up and wait for its health check,
 # run the consumer's scenario once, then the verifier over the log; the verifier's verdict

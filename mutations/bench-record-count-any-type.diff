@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..d9db2dc 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -175,7 +175,7 @@ def problem_with(returncode: int, stdout: bytes, records: int) -> str | None:
+         return "the verifier did not verify from seq 0"
+     if not _every_check_accounted_for(report):
+         return "the verifier did not run and pass every check it has"
+-    if type(report["records"]) is not int or report["records"] != records:
++    if report["records"] != records:
+         return f"the verifier counted {report['records']} records, not the {records} asked for"
+     return None
+ 

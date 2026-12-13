@@ -1,0 +1,14 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..9844a02 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -145,8 +145,8 @@ def run_timed(command: list[str]) -> tuple[int, bytes, float]:
+     and after it ends. Does not set a timeout (the CI job has one) and does not capture
+     stderr, which goes to this process's.
+     """
+-    start = time.monotonic()
+     done = subprocess.run(command, stdout=subprocess.PIPE, check=False)  # noqa: S603
++    start = time.monotonic()
+     return done.returncode, done.stdout, time.monotonic() - start
+ 
+ 

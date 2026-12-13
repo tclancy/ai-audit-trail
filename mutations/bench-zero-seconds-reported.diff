@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..c3496b9 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -52,8 +52,6 @@ def main(argv: list[str] | None = None) -> int:
+     args = parser().parse_args(argv)
+     returncode, stdout, seconds = run_timed(verifier_command(args))
+     problem = problem_with(returncode, stdout, args.records)
+-    if problem is None and seconds <= 0:
+-        problem = "the clock did not advance over the run"
+     if problem is not None:
+         print(f"benchmark: {problem}", file=sys.stderr)
+         return 1

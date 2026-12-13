@@ -1,0 +1,15 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 785f91e..2d79c90 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -194,9 +194,7 @@ jobs:
+           go-version: "1.23"
+       - name: time the verifier (reported, not gated)
+         run: |
+-          make bench BENCH_RUNNER=ubuntu-24.04 > "$RUNNER_TEMP/bench-line.txt"
+-          cat "$RUNNER_TEMP/bench-line.txt"
+-          cat "$RUNNER_TEMP/bench-line.txt" >> "$GITHUB_STEP_SUMMARY"
++          make bench BENCH_RUNNER=ubuntu-24.04 | tee -a "$GITHUB_STEP_SUMMARY"
+ 
+   secrets:
+     runs-on: ubuntu-24.04

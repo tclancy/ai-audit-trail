@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..b2d4a37 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -89,8 +89,6 @@ class _Once(argparse.Action):
+         option_string: str | None = None,
+     ) -> None:
+         """Set the value, or end with argparse's usage error if one is already set."""
+-        if getattr(namespace, self.dest) is not None:
+-            parser.error(f"{option_string} given more than once")
+         setattr(namespace, self.dest, values)
+ 
+ 

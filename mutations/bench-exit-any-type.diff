@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..d2b5ae7 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -161,7 +161,7 @@ def problem_with(returncode: int, stdout: bytes, records: int) -> str | None:
+     report = _report_of(stdout)
+     if report is None:
+         return "the verifier's report is not one JSON object"
+-    if type(report.get("exit")) is not int:
++    if "exit" not in report:
+         return "the verifier's report has no integer exit"
+     if returncode != report["exit"]:
+         return f"the verifier exited {returncode} and its report says {report['exit']}"

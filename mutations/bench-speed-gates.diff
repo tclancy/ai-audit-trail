@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..3bc1300 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
+         print(f"benchmark: {problem}", file=sys.stderr)
+         return 1
+     print(summary(args.records, seconds, args.runner))
+-    return 0
++    return 0 if args.records / seconds >= SPEC_FIGURE else 1
+ 
+ 
+ def parser() -> argparse.ArgumentParser:

@@ -1,0 +1,13 @@
+diff --git a/tools/benchmark.py b/tools/benchmark.py
+index db5b133..321592f 100644
+--- a/tools/benchmark.py
++++ b/tools/benchmark.py
+@@ -219,7 +219,7 @@ def _report_of(stdout: bytes) -> dict[str, Any] | None:
+     An object with a key twice is not one. Does not check any field.
+     """
+     try:
+-        report = json.loads(stdout, object_pairs_hook=_no_key_twice)
++        report = json.loads(stdout)
+     except ValueError:
+         report = None
+     return report if type(report) is dict else None
