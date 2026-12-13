@@ -80,14 +80,15 @@ vectors-test:
 # SPEC §12.8: times the verifier over a 100,000-record log and prints records per second.
 # Reports and does not gate: no speed fails it; a log that does not verify does. The log is
 # written once by the Go generator, which never calls fsync, into .bench/ (ignored by git)
-# and is reused while its vector.now, the last file written, is there. Delete the .bench
-# directory to have it written again. Needs Go only when the fixture has to be written.
+# and is reused while it is there: the generator renames the directory into place only
+# once it is whole. A generator changed since is not noticed; delete the .bench
+# directory to have the fixture written again. Needs Go only when it has to be written.
 # Not part of `make check`.
 BENCH_RECORDS = 100000
 BENCH_DIR = .bench/fixture-$(BENCH_RECORDS)
 BENCH_RUNNER ?= local
 $(BENCH_DIR)/vector.now:
-	cd tools/vectors-go && go run . --fixture $(abspath $(BENCH_DIR)) --records $(BENCH_RECORDS) --seed ../../spec/test-seed.txt
+	@cd tools/vectors-go && go run . --fixture "$(CURDIR)/$(BENCH_DIR)" --records $(BENCH_RECORDS) --seed ../../spec/test-seed.txt
 
 bench: $(BENCH_DIR)/vector.now
 	@python tools/benchmark.py --keyring $(BENCH_DIR)/keyring.json --reasons spec/reasons.txt \

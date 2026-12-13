@@ -168,7 +168,10 @@ jobs:
   # Reports in the job summary and does not gate on the speed. It does fail when the
   # verifier finds a failing check in the fixture: a rate over a log that does not verify
   # measures nothing. The fixture is written by the Go generator and cached, keyed on
-  # everything it is made from; Go is set up only when it has to be written again.
+  # the generator's directory, the seed file, the Makefile and this file (which names the
+  # Go version); Go is set up only when it has to be written again. `make bench` is not
+  # piped: a step's default shell is `bash -e` without pipefail, so a pipe into `tee`
+  # would hide its exit status.
   benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -184,13 +187,16 @@ jobs:
         id: fixture
         with:
           path: .bench
-          key: bench-fixture-${{ hashFiles('tools/vectors-go/**', 'spec/test-seed.txt', 'Makefile') }}
+          key: bench-fixture-${{ hashFiles('tools/vectors-go/**', 'spec/test-seed.txt', 'Makefile', '.github/workflows/ci.yml') }}
       - if: steps.fixture.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.23"
       - name: time the verifier (reported, not gated)
-        run: make bench BENCH_RUNNER=ubuntu-24.04 | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          make bench BENCH_RUNNER=ubuntu-24.04 > "$RUNNER_TEMP/bench-line.txt"
+          cat "$RUNNER_TEMP/bench-line.txt"
+          cat "$RUNNER_TEMP/bench-line.txt" >> "$GITHUB_STEP_SUMMARY"
 
   secrets:
     runs-on: ubuntu-24.04

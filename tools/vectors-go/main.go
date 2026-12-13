@@ -21,7 +21,7 @@ func main() {
 	records := flag.Int("records", 0, "with --fixture: how many records the fixture holds")
 	seed := flag.String("seed", "", "with --fixture: the published seed file, spec/test-seed.txt")
 	flag.Parse()
-	if err := checkMode(*out, *fixture, *records); err != nil {
+	if err := checkMode(*out, *fixture, *seed, *records, flag.NArg()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}

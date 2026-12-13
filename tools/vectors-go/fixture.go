@@ -33,12 +33,18 @@ func (g *generator) fixtureChain(n int) *chain {
 	return c
 }
 
+// partialSuffix is added to a fixture's directory name while it is written.
+const partialSuffix = ".partial"
+
 // writeFixture writes a log of n records into dir with the keyring, the boot
 // configuration line and the clock a verifier needs to check it: the log
 // file, keyring.json, boot-config.txt and vector.now. It never calls fsync;
 // the files are for a benchmark and are made again when lost. It does not
 // overwrite: a dir that holds anything is an error, and so is n below 1.
-// vector.now is written last, so a dir that holds it holds the other three.
+// The files are written into dir + ".partial", which is renamed to dir once
+// all four are there, so a dir that holds any of them holds all of them. A
+// run that stops part way leaves the ".partial" directory, which the next
+// run refuses as not empty; it does not clean up.
 func writeFixture(dir, seedPath string, n int) error {
 	if n < 1 {
 		return errors.New("a fixture holds at least one record")
@@ -47,9 +53,40 @@ func writeFixture(dir, seedPath string, n int) error {
 	if err != nil {
 		return err
 	}
-	if err := requireEmptyDir(dir); err != nil {
+	if err := requireAbsentOrEmpty(dir); err != nil {
 		return err
 	}
+	partial := filepath.Clean(dir) + partialSuffix
+	if err := requireEmptyDir(partial); err != nil {
+		return err
+	}
+	if err := writeFixtureFiles(partial, keys, n); err != nil {
+		return err
+	}
+	return os.Rename(partial, dir)
+}
+
+// requireAbsentOrEmpty fails if dir holds anything. A dir that is there and
+// empty is taken away, so that the rename that puts the fixture in place has
+// no target in its way; os.Remove takes away an empty directory and nothing
+// else. It does not create dir.
+func requireAbsentOrEmpty(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s is not empty; remove it first", dir)
+	}
+	return os.Remove(dir)
+}
+
+// writeFixtureFiles writes the four files of a fixture of n records into
+// dir, which must exist. It does not check that dir is empty.
+func writeFixtureFiles(dir string, keys map[string]testKey, n int) error {
 	g := &generator{keys: keys}
 	c := g.fixtureChain(n)
 	files := []struct {
@@ -69,13 +106,16 @@ func writeFixture(dir, seedPath string, n int) error {
 	return nil
 }
 
-// checkMode returns an error unless the flags name exactly one job: the
-// vectors (--out alone) or a fixture (--fixture with --records above 0).
-func checkMode(out, fixture string, records int) error {
+// checkMode returns an error unless the flags name exactly one job and
+// nothing else: the vectors (--out alone) or a fixture (--fixture with
+// --records above 0 and --seed). extra is the number of arguments that are
+// not flags, which must be 0. It does not look at any path.
+func checkMode(out, fixture, seed string, records, extra int) error {
 	switch {
-	case out != "" && fixture == "" && records == 0:
+	case extra != 0:
+	case out != "" && fixture == "" && seed == "" && records == 0:
 		return nil
-	case out == "" && fixture != "" && records > 0:
+	case out == "" && fixture != "" && seed != "" && records > 0:
 		return nil
 	}
 	return fmt.Errorf("usage: go run . --out <dir>  |  go run . --fixture <dir> --records <n> --seed <file>")
