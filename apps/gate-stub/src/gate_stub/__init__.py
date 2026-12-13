@@ -259,12 +259,13 @@ def _stored_seed(path: Path) -> bytes | None:
 def _store_seed(path: Path, seed: bytes) -> None:
     """Create the dev seed file with mode 0600, write the seed, and fsync it and its directory.
 
-    Raises `LogUnavailable` when any step fails, a file already at `path` included: the
-    create is exclusive, so a seed is never written over. Does not remove a file it
-    created and could not finish; `_stored_seed` refuses a short one.
+    Raises `LogUnavailable` when any step fails, a file or a link already at `path`
+    included: the create is exclusive, so a seed is never written over and a link is
+    never followed. Does not remove a file it created and could not finish;
+    `_stored_seed` refuses a short one.
     """
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             written = os.write(fd, seed)
             os.fsync(fd)
@@ -324,9 +325,10 @@ def open_gate(
     under that keyring (I9), so another seed opens nothing. A directory that cannot be
     listed is refused before anything is written, so the seed and the keyring of a log
     this cannot see are not touched. A log that fails to boot leaves the seed and the
-    keyring behind, and the next start uses that seed. Does not lock anything between
-    looking for a log and writing: two dev gates started at once on one empty directory
-    can leave the keyring of the one whose log was refused. Does not read `oracle_path`:
+    keyring behind, and the next start uses that seed. Takes no lock: two dev gates
+    started at once on one empty directory end with one seed, since the seed file is
+    created exclusively and the loser is refused or reads the winner's. Does not read
+    `oracle_path`:
     the oracle is consulted per request, so a gate can boot while its oracle is down.
     Reads `reasons_path` once, before anything is written: a gate with no readable reasons
     file does not boot.

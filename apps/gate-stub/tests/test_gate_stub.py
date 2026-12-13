@@ -914,36 +914,39 @@ def as_world_readable(seed: Path) -> None:
     seed.chmod(0o604)
 
 
+NOT_PRIVATE = "the dev seed file is not a regular file private to its owner"
+WRONG_LENGTH = "the dev seed file does not hold 32 bytes"
 UNUSABLE_SEEDS = [
-    as_31_bytes,
-    as_33_bytes,
-    as_empty,
-    as_a_directory,
-    as_a_symlink,
-    as_a_fifo,
-    as_group_readable,
-    as_world_readable,
+    (as_31_bytes, WRONG_LENGTH),
+    (as_33_bytes, WRONG_LENGTH),
+    (as_empty, WRONG_LENGTH),
+    (as_a_directory, NOT_PRIVATE),
+    (as_a_symlink, "the dev seed file cannot be opened"),
+    (as_a_fifo, NOT_PRIVATE),
+    (as_group_readable, NOT_PRIVATE),
+    (as_world_readable, NOT_PRIVATE),
 ]
+"""Each way to leave a seed file the gate must not use, with the refusal it must get."""
 
 
-@pytest.mark.parametrize("leave", UNUSABLE_SEEDS)
+@pytest.mark.parametrize(("leave", "refusal"), UNUSABLE_SEEDS)
 def test_a_seed_file_that_is_not_a_private_32_byte_file_starts_no_log(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave: Callable[[Path], None]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave: Callable[[Path], None], refusal: str
 ) -> None:
     """With no log yet: the gate neither uses such a file nor replaces it. No keyring is
-    written and no log file is created."""
+    written and no log file is created. Does not accept one case's refusal for another."""
     monkeypatch.setenv("AUDITTRAIL_DEV", "1")
     (tmp_path / "log").mkdir()
     leave(tmp_path / "gate.seed")
-    with pytest.raises(LogUnavailable, match="the dev seed file"):
+    with pytest.raises(LogUnavailable, match=refusal):
         reopened(tmp_path)
     assert not list((tmp_path / "log").iterdir())
     assert not (tmp_path / "keyring.json").exists()
 
 
-@pytest.mark.parametrize("leave", UNUSABLE_SEEDS)
+@pytest.mark.parametrize(("leave", "refusal"), UNUSABLE_SEEDS)
 def test_a_seed_file_that_is_not_a_private_32_byte_file_opens_no_existing_log(
-    gate: Gate, tmp_path: Path, leave: Callable[[Path], None]
+    gate: Gate, tmp_path: Path, leave: Callable[[Path], None], refusal: str
 ) -> None:
     """With a log: the same refusal, and the log and the keyring are untouched."""
     gate.decide(cart("acct-1", 100))
@@ -951,10 +954,16 @@ def test_a_seed_file_that_is_not_a_private_32_byte_file_opens_no_existing_log(
     leave(tmp_path / "gate.seed")
     log_before = (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes()
     keyring_before = (tmp_path / "keyring.json").read_bytes()
-    with pytest.raises(LogUnavailable, match="the dev seed file"):
+    with pytest.raises(LogUnavailable, match=refusal):
         reopened(tmp_path)
     assert (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes() == log_before
     assert (tmp_path / "keyring.json").read_bytes() == keyring_before
+
+
+def test_the_unusable_seeds_are_all_tried() -> None:
+    """The control for the two tests above: eight cases, three distinct refusals."""
+    assert len(UNUSABLE_SEEDS) == 8
+    assert len({refusal for _, refusal in UNUSABLE_SEEDS}) == 3
 
 
 def test_a_seed_left_by_a_start_that_failed_is_used_and_not_replaced(
@@ -1092,3 +1101,16 @@ def test_a_restart_reads_the_keyring_and_does_not_write_it(
         reopened(tmp_path)
     assert (tmp_path / "keyring.json").read_bytes() == foreign
     assert (tmp_path / "log" / "skeleton.0000000000000000.jsonl").read_bytes() == log_before
+
+
+def test_a_seed_written_short_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A write that takes fewer than 32 bytes is `LogUnavailable`; the short file stays
+    and no later start uses it."""
+    real_write = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real_write(fd, data[:31]))
+    with pytest.raises(LogUnavailable, match="cannot store the dev seed file: short write"):
+        gate_stub._store_seed(tmp_path / "gate.seed", bytes(32))
+    monkeypatch.setattr(os, "write", real_write)
+    assert len((tmp_path / "gate.seed").read_bytes()) == 31
+    with pytest.raises(LogUnavailable, match=WRONG_LENGTH):
+        gate_stub._stored_seed(tmp_path / "gate.seed")
