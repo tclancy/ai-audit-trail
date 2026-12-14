@@ -46,7 +46,7 @@ Decisions already made on issues are named on the item they bind. An item that a
 - [X] Log rotation across files (SPEC §3.6): `Log` opens the next file, `fsync(dir)` after creating it, `seq` and `prev` continue; `Log.__init__` accepts a directory with more than the first file.
 - [X] Boot self-check (I9): `Log.__init__` discards a trailing line that lacks `\n` and fails strict parse, writes `R_BOOT_TRUNCATED` with the byte count, and verifies the last `N` lines with the published `audittrail-verify` package. Tests: corrupt last line → raises; wrong keyring → raises; trailing partial line → discarded. Mutation diff: disable the boot verify.
 - [X] Benchmark CI job: a `--no-fsync` fixture generator, cached as a CI artifact; reports records/s on 100k records and does not gate (SPEC §12.8).
-- [ ] Fast restart in compose: kill and restart the gate within 10 s and verify the resulting log. This needs a gate that can boot onto its own existing log, which the dev gate refuses today (a fresh key per boot).
+- [X] Fast restart in compose: kill and restart the gate within 10 s and verify the resulting log. This needs a gate that can boot onto its own existing log, which the dev gate refuses today (a fresh key per boot).
 - [ ] M2 done check per PLAN.md.
 
 Already in place from M1, listed in PLAN.md under M2: exit codes 0/2/3/4, `prefix_unverified`, the isolated-venv verifier CI job, and the I15 apply-check.
