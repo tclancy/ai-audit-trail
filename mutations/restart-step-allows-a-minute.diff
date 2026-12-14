@@ -1,0 +1,13 @@
+diff --git a/deploy/restart-gate.sh b/deploy/restart-gate.sh
+index 0f4720c..b8e8617 100644
+--- a/deploy/restart-gate.sh
++++ b/deploy/restart-gate.sh
+@@ -8,7 +8,7 @@
+ # repository root, on the host, against the compose project `make restart` brought up.
+ # Does not verify the log: the verifier step after it does.
+ set -u
+-LIMIT_S=10
++LIMIT_S=60
+ COMPOSE="docker compose -f deploy/compose.yml"
+ 
+ killed=$(date +%s) || exit 1

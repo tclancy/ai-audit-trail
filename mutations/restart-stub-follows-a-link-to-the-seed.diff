@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..c3f82f8 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -259,7 +259,7 @@ def _stored_seed(path: Path) -> bytes | None:
+     if not _seed_file_is_there(path):
+         return None
+     try:
+-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
++        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+     except (OSError, ValueError) as e:
+         raise LogUnavailable(f"the dev seed file cannot be opened: {e}") from e
+     try:

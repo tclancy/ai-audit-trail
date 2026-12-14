@@ -1,0 +1,16 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..f71a8b8 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -236,10 +236,8 @@ def _seed_file_is_there(path: Path) -> bool:
+     """
+     try:
+         os.lstat(path)
+-    except FileNotFoundError:
++    except OSError:
+         there = False
+-    except (OSError, ValueError) as e:
+-        raise LogUnavailable(f"the dev seed file cannot be looked for: {e}") from e
+     else:
+         there = True
+     return there

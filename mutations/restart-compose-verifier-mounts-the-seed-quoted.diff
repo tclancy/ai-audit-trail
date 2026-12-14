@@ -1,0 +1,12 @@
+diff --git a/deploy/compose.yml b/deploy/compose.yml
+index 0bbd7ad..123fa7f 100644
+--- a/deploy/compose.yml
++++ b/deploy/compose.yml
+@@ -58,6 +58,7 @@ services:
+     volumes:
+       - log:/log:ro
+       - keyring:/keyring:ro
++      - "seed:/seed:ro"
+     depends_on:
+       gate-stub:
+         condition: service_healthy

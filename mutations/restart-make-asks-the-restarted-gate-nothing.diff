@@ -1,0 +1,12 @@
+diff --git a/Makefile b/Makefile
+index 89a0b03..a3ff05e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -120,7 +120,6 @@ restart:
+ 	$(COMPOSE) up --build --detach --wait gate-stub \
+ 	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+ 	  && sh deploy/restart-gate.sh \
+-	  && $(COMPOSE) run --rm --no-deps consumer-stub \
+ 	  && $(COMPOSE) run --rm --no-deps verifier sh /app/deploy/skeleton-verify.sh 2 2; rc=$$?; \
+ 	  $(COMPOSE) down --volumes; exit $$rc
+ 

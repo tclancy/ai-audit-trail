@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..595083b 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -467,7 +467,7 @@ def main() -> int:
+         env["GATE_LOG_ID"],
+         Path(env["GATE_ORACLE"]),
+         Path(env["GATE_REASONS"]),
+-        seed_path=Path(env["GATE_SEED"]),
++        seed_path=Path(env.get("GATE_SEED", env["GATE_KEYRING"] + ".seed")),
+     )
+     httpd = serve(gate, int(env["GATE_PORT"]))
+     print(

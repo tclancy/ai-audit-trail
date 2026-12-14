@@ -4,7 +4,10 @@
 # refuse its tampered copy, refuse its replay); verifier reads the log and keyring
 # read-only and its verdict is the exit code of `make skeleton`. One image, three entry
 # points. Named volumes carry the log and the keyring between the services and nothing
-# else; the host sees neither. AUDITTRAIL_DEV=1 is set here and nowhere else (SPEC §9.3), so
+# else; the host sees neither. A third volume holds the gate's dev seed and is mounted by
+# the gate alone: whoever can read it can sign as the gate, and it is what lets a
+# restarted gate go on with its own log (`make restart`). AUDITTRAIL_DEV=1 is set here
+# and nowhere else (SPEC §9.3), so
 # the production posture is the default everywhere outside this file. The explicit networks
 # of SPEC §9.2 arrive with the demo in M5.
 services:
@@ -18,6 +21,7 @@ services:
       AUDITTRAIL_DEV: "1"
       GATE_LOG_DIR: /log
       GATE_KEYRING: /keyring/keyring.json
+      GATE_SEED: /seed/gate.seed
       GATE_LOG_ID: skeleton
       GATE_ORACLE: /app/deploy/oracle.json
       GATE_REASONS: /app/spec/reasons.txt
@@ -25,6 +29,7 @@ services:
     volumes:
       - log:/log
       - keyring:/keyring
+      - seed:/seed
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8080, timeout=2); c.request('GET', '/health'); sys.exit(0 if c.getresponse().status == 200 else 1)"]
       interval: 1s
@@ -49,7 +54,7 @@ services:
 
   verifier:
     image: ai-audit-trail/skeleton:local
-    command: ["sh", "/app/deploy/skeleton-verify.sh"]
+    command: ["sh", "/app/deploy/skeleton-verify.sh", "1", "1"]
     volumes:
       - log:/log:ro
       - keyring:/keyring:ro
@@ -60,3 +65,4 @@ services:
 volumes:
   log: {}
   keyring: {}
+  seed: {}

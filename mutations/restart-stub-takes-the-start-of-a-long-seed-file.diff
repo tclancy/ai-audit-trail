@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..cf467c8 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -264,7 +264,7 @@ def _stored_seed(path: Path) -> bytes | None:
+         raise LogUnavailable(f"the dev seed file cannot be opened: {e}") from e
+     try:
+         status = os.fstat(fd)
+-        data = os.read(fd, SEED_BYTES + 1) if stat.S_ISREG(status.st_mode) else b""
++        data = os.read(fd, SEED_BYTES) if stat.S_ISREG(status.st_mode) else b""
+     except OSError as e:
+         raise LogUnavailable(f"the dev seed file cannot be read: {e}") from e
+     finally:

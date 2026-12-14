@@ -8,8 +8,10 @@ heartbeat record every `HEARTBEAT_S` seconds, and a heartbeat the log refuses en
 and the process. The oracle is a file read
 on every request until the oracle stub arrives in M5; a file the gate cannot read strictly
 is the oracle being down, and every cart is then rejected. Development only: the signer is
-a `SoftwareSigner` from a seed drawn at start-up, and the matching keyring is written out
-for the consumer and the verifier; Vault and the `init` service replace both in M3.
+a `SoftwareSigner` from a seed the stub draws once, when it starts a log, and keeps in a
+file only its owner can read, so that a restarted gate goes on signing its own log; the
+matching keyring is written out for the consumer and the verifier. Anyone who can read
+the seed file can sign as this gate. Vault and the `init` service replace all of it in M3.
 
 Not for an open network. The server limits neither the number of connections nor how long
 one may sit idle, so a peer that holds enough idle connections uses up the process's file
@@ -49,6 +51,8 @@ MAX_ORACLE_BYTES = 65536
 """An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
 """Requests longer than this are not read; a cart line is bounded like a record line."""
+SEED_BYTES = 32
+"""The length of an Ed25519 seed, and so of the dev seed file."""
 
 
 def _sha256(data: bytes) -> str:
@@ -222,30 +226,146 @@ def _holds_a_log(directory: Path, log_id: str) -> bool:
     return any(name.startswith(f"{log_id}.") and name.endswith(".jsonl") for name in names)
 
 
-def open_gate(
-    directory: Path, keyring_path: Path, log_id: str, oracle_path: Path, reasons_path: Path
-) -> Gate:
-    """Draw a dev seed, write the keyring, open the log (writing its boot record), return the gate.
+def _seed_file_is_there(path: Path) -> bool:
+    """Return whether anything, a dangling link included, is at the seed path.
 
-    Refuses outside `AUDITTRAIL_DEV=1` because `SoftwareSigner` does. Refuses a directory that
-    already holds a log for `log_id`: a per-boot key can only sign a log it started, and a
-    second boot would leave lines no keyring verifies. A directory that cannot be listed is
-    refused too, before anything is written, so the keyring of a log this cannot see is not
-    replaced. Keeps no copy of the seed. The keyring is written first because `Log` reads it
-    when it opens (I9); it replaces whatever file is at `keyring_path`, and a log that then
-    fails to boot leaves a keyring that names a key nothing was signed with. Does not lock
-    anything between looking for a log and writing the keyring: two dev gates started at
-    once on one directory can leave the keyring of the one whose log was refused. Does not read
-    `oracle_path`: the oracle is consulted per request, so a gate can boot while its oracle
-    is down. Reads `reasons_path` once, before anything is written: a gate with no readable
-    reasons file does not boot.
+    Raises `LogUnavailable` when that cannot be told, as in a directory that cannot be
+    searched: a path that cannot be looked at is not taken for one with no file
+    (`os.path.lexists` answers False for one, which is why it is not used). Does not open
+    the file or follow a link.
     """
-    if _holds_a_log(Path(directory), log_id):
-        raise LogUnavailable(f"a log for {log_id} exists; a dev gate boots from genesis only")
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        there = False
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"the dev seed file cannot be looked for: {e}") from e
+    else:
+        there = True
+    return there
+
+
+def _stored_seed(path: Path) -> bytes | None:
+    """Return the 32 bytes of the dev seed file, or None when there is no file at `path`.
+
+    Raises `LogUnavailable` for anything there that is not a regular file of exactly
+    `SEED_BYTES` bytes, owned by this process's user, that only its owner can read or
+    write: a link, a directory, a pipe, another length, another owner, or a mode with any
+    group or other bit. Opens without following a link and without blocking; a file that
+    goes away between the look and the open is an error, not an absence. Does not create,
+    change or remove the file, does not count its hard links, and does not check that the
+    seed is the key of any log; the log's boot self-check does (I9).
+    """
+    if not _seed_file_is_there(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"the dev seed file cannot be opened: {e}") from e
+    try:
+        status = os.fstat(fd)
+        data = os.read(fd, SEED_BYTES + 1) if stat.S_ISREG(status.st_mode) else b""
+    except OSError as e:
+        raise LogUnavailable(f"the dev seed file cannot be read: {e}") from e
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(status.st_mode) or status.st_mode & 0o077:
+        raise LogUnavailable("the dev seed file is not a regular file private to its owner")
+    if status.st_uid != os.geteuid():
+        raise LogUnavailable("the dev seed file is not owned by the user the gate runs as")
+    if len(data) != SEED_BYTES:
+        raise LogUnavailable(f"the dev seed file does not hold {SEED_BYTES} bytes")
+    return data
+
+
+def _store_seed(path: Path, seed: bytes) -> None:
+    """Create the dev seed file with mode 0600, write the seed, and fsync it and its directory.
+
+    Raises `LogUnavailable` when any step fails, a file or a link already at `path`
+    included: the create is exclusive, so a seed is never written over and a link is
+    never followed. Does not remove a file it created and could not finish;
+    `_stored_seed` refuses a short one.
+    """
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            written = os.write(fd, seed)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        directory = os.open(Path(path).parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except (OSError, ValueError) as e:
+        raise LogUnavailable(f"cannot store the dev seed file: {e}") from e
+    if written != len(seed):
+        raise LogUnavailable("cannot store the dev seed file: short write")
+
+
+def _dev_seed(path: Path, log_id: str, has_log: bool) -> bytes:
+    """Return the seed this gate signs with: the stored one, or a new one for a new log.
+
+    A seed file that is there is always the seed, whether or not a log is. With no seed
+    file and no log, 32 bytes are drawn and stored before they are returned; a signer is
+    built from them first, so outside `AUDITTRAIL_DEV=1` that raises `RuntimeError` and
+    nothing is stored. With a log and no seed file this raises `LogUnavailable`: a new
+    seed would sign lines the log's keyring refuses. Keeps no other copy of the seed.
+    """
+    stored = _stored_seed(path)
+    if stored is not None:
+        return stored
+    if has_log:
+        raise LogUnavailable(
+            f"a log for {log_id} exists and its seed file does not; "
+            "a dev gate cannot sign a log whose key it does not hold"
+        )
+    seed = os.urandom(SEED_BYTES)
+    SoftwareSigner(KID, seed)
+    _store_seed(path, seed)
+    return seed
+
+
+def open_gate(
+    directory: Path,
+    keyring_path: Path,
+    log_id: str,
+    oracle_path: Path,
+    reasons_path: Path,
+    *,
+    seed_path: Path,
+) -> Gate:
+    """Find or draw the dev seed, open the log (writing its boot record), return the gate.
+
+    Refuses outside `AUDITTRAIL_DEV=1` because `SoftwareSigner` does. With no log for
+    `log_id` in the directory this starts one: the seed is the one in the seed file, or a
+    new one stored there first, and the keyring written at `keyring_path` names its public
+    key, replacing whatever file is there. With a log, the gate goes on with it (the fast
+    restart of TASKS.md): the seed file must be there, the keyring is read and not
+    written, and `Log` refuses to boot unless the record this seed would sign verifies
+    under that keyring (I9), so another seed opens nothing. A directory that cannot be
+    listed is refused before anything is written, so the seed and the keyring of a log
+    this cannot see are not touched. A log that fails to boot leaves the seed and the
+    keyring behind, and the next start uses that seed. It cannot tell that state from a
+    log that was lost: a seed file with no log beside it always starts a new log from
+    genesis under the old key, which the old keyring and every receipt signed before
+    still verify under, and a seed file put there before the first start is used as it
+    is. Keeping the log, and keeping others from writing the seed path, is the
+    operator's. Takes no lock: two dev gates
+    started at once on one empty directory end with one seed, since the seed file is
+    created exclusively and the loser is refused or reads the winner's. Does not read
+    `oracle_path`:
+    the oracle is consulted per request, so a gate can boot while its oracle is down.
+    Reads `reasons_path` once, before anything is written: a gate with no readable reasons
+    file does not boot.
+    """
+    has_log = _holds_a_log(Path(directory), log_id)
     reasons = Reasons.load(reasons_path)
-    seed = os.urandom(32)
+    seed = _dev_seed(Path(seed_path), log_id, has_log)
     signer = SoftwareSigner(KID, seed)
-    write_dev_keyring(keyring_path, KID, seed, log_id)
+    if not has_log:
+        write_dev_keyring(keyring_path, KID, seed, log_id)
     log = Log(
         directory,
         log_id,
@@ -333,7 +453,8 @@ def serve(gate: Gate, port: int) -> _Server:
 def main() -> int:
     """Run the gate and serve until killed, or until a heartbeat cannot be written.
 
-    Reads GATE_LOG_DIR, GATE_KEYRING, GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and GATE_PORT.
+    Reads GATE_LOG_DIR, GATE_KEYRING, GATE_SEED, GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and
+    GATE_PORT.
 
     A missing variable is a `KeyError` and no gate. A heartbeat the log refuses is a
     `LogUnavailable` out of `serve_forever`, which this does not catch: the process ends with
@@ -346,6 +467,7 @@ def main() -> int:
         env["GATE_LOG_ID"],
         Path(env["GATE_ORACLE"]),
         Path(env["GATE_REASONS"]),
+        seed_path=Path(env["GATE_SEED"]),
     )
     httpd = serve(gate, int(env["GATE_PORT"]))
     print(

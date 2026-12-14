@@ -1,0 +1,9 @@
+diff --git a/deploy/compose.yml b/deploy/compose.yml
+index 0bbd7ad..fd1d189 100644
+--- a/deploy/compose.yml
++++ b/deploy/compose.yml
+@@ -66,3 +66,4 @@ volumes:
+   log: {}
+   keyring: {}
+   seed: {}
++  spare: {name: deploy_seed}

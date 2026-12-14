@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..051276c 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -287,7 +287,7 @@ def _store_seed(path: Path, seed: bytes) -> None:
+     `_stored_seed` refuses a short one.
+     """
+     try:
+-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
++        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+         try:
+             written = os.write(fd, seed)
+             os.fsync(fd)

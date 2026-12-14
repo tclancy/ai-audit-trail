@@ -1,0 +1,12 @@
+diff --git a/deploy/skeleton-verify.sh b/deploy/skeleton-verify.sh
+index 74ba3b0..bc96757 100644
+--- a/deploy/skeleton-verify.sh
++++ b/deploy/skeleton-verify.sh
+@@ -38,7 +38,6 @@ boots, decisions, heartbeats, want_boots, want_decisions = (int(n) for n in sys.
+ r = json.load(sys.stdin)
+ sound = (
+     r["first_failing_check"] is None
+-    and r["failures"] == []
+     and r["prefix_unverified"] is False
+     and (boots, decisions) == (want_boots, want_decisions)
+     and r["records"] == boots + decisions + heartbeats

@@ -1,0 +1,16 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..3c63101 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -316,11 +316,6 @@ def _dev_seed(path: Path, log_id: str, has_log: bool) -> bytes:
+     stored = _stored_seed(path)
+     if stored is not None:
+         return stored
+-    if has_log:
+-        raise LogUnavailable(
+-            f"a log for {log_id} exists and its seed file does not; "
+-            "a dev gate cannot sign a log whose key it does not hold"
+-        )
+     seed = os.urandom(SEED_BYTES)
+     SoftwareSigner(KID, seed)
+     _store_seed(path, seed)

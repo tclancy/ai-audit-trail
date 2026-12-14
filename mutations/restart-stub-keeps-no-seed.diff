@@ -1,0 +1,12 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 48f2dc5..d631c78 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -323,7 +323,6 @@ def _dev_seed(path: Path, log_id: str, has_log: bool) -> bytes:
+         )
+     seed = os.urandom(SEED_BYTES)
+     SoftwareSigner(KID, seed)
+-    _store_seed(path, seed)
+     return seed
+ 
+ 
