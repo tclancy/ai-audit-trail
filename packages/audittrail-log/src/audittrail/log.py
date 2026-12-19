@@ -209,8 +209,6 @@ class Log:
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
-        if anchor is not None and not isinstance(anchor, AnchorSink):
-            raise TypeError("anchor: not an AnchorSink")
         _require_own_reasons(reasons)
         _check_identity(log_id, actor, template_hash, model_id, policy_hash)
         _check_cadence(heartbeat_s, anchor_every, anchor_max_s, records_per_file)
@@ -225,6 +223,8 @@ class Log:
         self._template_hash = template_hash
         self._model_id = model_id
         self._policy_hash = policy_hash
+        if anchor is not None and not isinstance(anchor, AnchorSink):
+            raise TypeError("anchor: not an AnchorSink")
         self._sink = anchor
         self._anchor_lock = threading.Lock()
         self._submitted_seq: int | None = None
