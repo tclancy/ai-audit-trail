@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7edc8dd..0c604bc 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -279,8 +279,6 @@ class Log:
+         with self._anchor_lock:
+             if self._sink is None:
+                 raise LogUnavailable("this log was opened without an anchor sink")
+-            if self._head_seen()[0].seq == self._submitted_seq:
+-                self.heartbeat()
+             head, head_hash = self._head_seen()
+             submission = self._submission_for(head, head_hash)
+             self._submitted_seq = head.seq

@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..3ad99cb 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -141,7 +141,7 @@ class FileAnchorSink:
+             }
+             fields["sig"] = _signature_text(self._signer, DOMAIN_ANCHOR_RECEIPT, fields)
+             return canonical_bytes(fields)
+-        except (RecordError, SigningError) as e:
++        except RecordError as e:
+             raise AnchorError(f"cannot sign the receipt: {e}") from e
+ 
+ 

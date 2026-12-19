@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7edc8dd..4029e94 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -613,8 +613,6 @@ def _receipt_from(sink: AnchorSink, submission: bytes) -> AnchorReceipt:
+         receipt = sink.append(submission)
+     except Exception as e:  # noqa: BLE001 - re-raised as the typed error, never continued
+         raise LogUnavailable(f"the anchor sink raised {type(e).__name__}") from e
+-    if type(receipt) is not AnchorReceipt:
+-        raise LogUnavailable("the anchor sink did not return an AnchorReceipt")
+     return receipt
+ 
+ 

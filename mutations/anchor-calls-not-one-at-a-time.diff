@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7edc8dd..6faa34f 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -276,7 +276,7 @@ class Log:
+         while the sink is asked. Does not verify the receipt's signature, does not decide
+         when an anchor is due, and does not retry.
+         """
+-        with self._anchor_lock:
++        with threading.Lock():
+             if self._sink is None:
+                 raise LogUnavailable("this log was opened without an anchor sink")
+             if self._head_seen()[0].seq == self._submitted_seq:

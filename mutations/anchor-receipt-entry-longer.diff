@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..b46ebd1 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -40,7 +40,7 @@ RECEIPT_FIELDS = frozenset(
+ )
+ """SPEC §3.7: every member of a sink receipt, and no other."""
+ 
+-_ENTRY = re.compile(r"[A-Za-z0-9/._-]{1,128}", re.ASCII)
++_ENTRY = re.compile(r"[A-Za-z0-9/._-]{1,129}", re.ASCII)
+ """SPEC §3.7: the sink's own id for what it stored."""
+ 
+ _SEQ_LIMIT = 2**53

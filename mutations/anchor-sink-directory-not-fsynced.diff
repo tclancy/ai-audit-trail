@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..02af2ac 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -284,7 +284,6 @@ def _store_once(directory: Path, name: str, line: bytes) -> None:
+             _write_all(fd, line + b"\n")
+         finally:
+             os.close(fd)
+-        _fsync_directory(directory)
+         _fsync_directory(directory.parent)
+     except OSError as e:
+         raise AnchorError(f"cannot store the receipt: {e}") from e

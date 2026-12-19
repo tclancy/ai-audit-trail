@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..09b1a60 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -74,7 +74,7 @@ class AnchorReceipt:
+ 
+     def __init_subclass__(cls, **kwargs: object) -> NoReturn:
+         """Refuse every subclass, so none can skip the receipt rules."""
+-        raise TypeError("AnchorReceipt is final")
++        return None
+ 
+     def __reduce__(self) -> NoReturn:
+         """Refuse the copy and persistence protocols; a receipt travels as its line."""

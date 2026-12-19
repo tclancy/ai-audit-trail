@@ -1,0 +1,14 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7edc8dd..dc6671b 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -283,8 +283,8 @@ class Log:
+                 self.heartbeat()
+             head, head_hash = self._head_seen()
+             submission = self._submission_for(head, head_hash)
+-            self._submitted_seq = head.seq
+             receipt = _receipt_from(self._sink, submission)
++            self._submitted_seq = head.seq
+             if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
+                 raise LogUnavailable("the sink's receipt does not name the head submitted")
+             return self._append("anchor", self._anchor_fields(head_hash, receipt))

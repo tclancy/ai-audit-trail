@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..e9e8198 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -78,7 +78,7 @@ class AnchorReceipt:
+ 
+     def __reduce__(self) -> NoReturn:
+         """Refuse the copy and persistence protocols; a receipt travels as its line."""
+-        raise TypeError("AnchorReceipt cannot be copied or serialized; use .line")
++        return (AnchorReceipt, (self.line,))
+ 
+ 
+ @runtime_checkable

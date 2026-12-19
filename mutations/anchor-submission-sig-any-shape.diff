@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index b34e6b9..9af0e3d 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -170,7 +170,6 @@ def parse_submission(line: bytes) -> dict[str, Any]:
+     """
+     fields = _parsed(line, SUBMISSION_FIELDS, "submission")
+     _require_submission_values(fields)
+-    _require_rule("sig", "sig", fields["sig"])
+     return fields
+ 
+ 
