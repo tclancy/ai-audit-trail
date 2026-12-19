@@ -33,7 +33,7 @@ Humans: keep this file honest. Check items only when merged.
 - [X] Narrated demo, five scenes: `demo/demo.sh` (≈80 lines) against `make skeleton`, printing what happened after each scene. The agent is a shell loop posting carts; the README says so and why (requests are untrusted bytes whoever produced them). Scenes: (1) cart matches oracle → approve, receipt, consumer acts — show record line and action line side by side; (2) same account, different amount → `R_ORACLE_MISMATCH`, consumer receives nothing; (3) scene-1 receipt delivered twice → refused by `SeenStore`, then with a different cart → refused by `cart_hash`; (4) `sed` one byte in the log → `audittrail-verify` exit 2 naming the line, restore → exit 4, checks 6–10 listed as not run; (5) oracle down, three carts → three `R_ORACLE_UNAVAILABLE`, zero approvals. Scene 6 (signed-but-unwritten receipt caught only by the reconciler) is added in M4. No anchors in the demo until M3. `make scenes` runs it (`make demo` is the M5 load demo, SPEC §10; issue #31); it is the M1 acceptance artifact a stranger can run.
 - [X] M1 done check per PLAN.md.
 
-## Current milestone: M2 — Verifier complete, heartbeats, rotation (see PLAN.md)
+## Done: M2 — Verifier complete, heartbeats, rotation (see PLAN.md)
 
 Decisions already made on issues are named on the item they bind. An item that adds or changes a vector ends with a human running `make vectors` and bumping the revision in `SPEC.md`'s title line.
 
@@ -51,6 +51,23 @@ Decisions already made on issues are named on the item they bind. An item that a
 
 Already in place from M1, listed in PLAN.md under M2: exit codes 0/2/3/4, `prefix_unverified`, the isolated-venv verifier CI job, and the I15 apply-check.
 
+## Current milestone: M3 — Anchors and signer service (see PLAN.md)
+
+Decisions already made on issues are named on the item they bind. An item marked "needs a human decision first" does not start until the issue it names is decided. An item that adds or changes a vector ends with a human running `make vectors` and bumping the revision in `SPEC.md`'s title line.
+
+- [ ] `AnchorSink` protocol, `FileAnchorSink`, and `Log.anchor()` (SPEC §3.7, §4): the submission signed under the anchor domain, the sink receipt stored, the `anchor` record written with `oracle_ref` the sha256 of the receipt line. Needs a human decision first: what a retried upload does when the gate stopped between the upload and the `anchor` record, which a verifier reads as a fork today (issue #53, question 2; issue #51 asks the same). Mutation diff.
+- [ ] `anchor_max_s` enforcement in `Log.record()` (SPEC §4, §12.1): `LogUnavailable` once `anchor_max_s` has passed since the last successful anchor. Needs a human decision first: how a gate gets going again after that, and whether `boot` and `anchor` records may still be written (issue #53, question 1). Mutation diff: drop the enforcement.
+- [ ] Vectors for check 8 (SPEC §11 has one positive `anchor` vector with its submission and a signed sink receipt, and no vector that fails check 8). Needs a human decision first, on a new issue: which negative vectors (a fork, an `anchor_gap`, a `record.ts` past `sink_ts` + 60 s) and which further positive ones, and whether a sink receipt's signature is required (issue #42). A human regenerates the vectors.
+- [ ] Verifier check 8 (I6; SPEC §5): the anchor directory as a CLI input; `oracle_ref` against the receipt lines, `head` against the log, forks, the sink-clock bound, cadence by `anchor_every` and `anchor_max_s`, `anchor_gap`. Report it under `checks_run`. Tests read only `spec/`. Mutation diff: drop the cadence check.
+- [ ] `S3ObjectLockSink` against MinIO in compose: the bucket created with object locking, a PutObject-only access key. The sink test attempts `DeleteObject` and an overwrite and asserts both are refused. The PR states what any new dependency does and why the standard library cannot (CLAUDE.md rule 8).
+- [ ] `tools/anchors-pull`: copies every version of every sink receipt to a directory for the verifier, which stays without a network client.
+- [ ] `VaultTransitSigner` against Vault dev mode in compose, under a sign-only policy; the I13 test that it has no export path. The same rule 8 statement for any new dependency.
+- [ ] `init` one-shot container: the keypair into Vault, the keyring to a volume, the MinIO bucket and key. The compose gate signs through Vault. Needs a human decision first: whether the dev seed file and its volume (`deploy/README.md`) stay for `make skeleton` and `make restart` or go.
+- [ ] Compose test for the "done when": a tail rewritten after the last anchor is reported as `anchor_gap` or `fork` by the verifier running from pulled receipts, and the gate refuses to approve once `anchor_max_s` has passed with the sink down. This is also what notices a log wiped and started again under a kept key (`deploy/README.md`).
+- [ ] M3 done check per PLAN.md.
+
+PLAN.md names no new CI job for M3 (§0.4). Checks 1–7 and 9 run today; with check 8 a sound log still exits 4 until check 10 (M4).
+
 ## Later milestones
 
-M3 anchors (MinIO) + Vault signer · M4 reconciler + consumer action log + demo scene 6 (`unlogged_approval`) · M5 test kit + compose demo · M6 Go stub + release · v0.2: typestate packages (`Untrusted → Candidate → Validated`) in Python, TypeScript, Rust, each proven against the `cart_hash` vectors. Details in `PLAN.md`.
+M4 reconciler + consumer action log + demo scene 6 (`unlogged_approval`) · M5 test kit + compose demo · M6 Go stub + release · v0.2: typestate packages (`Untrusted → Candidate → Validated`) in Python, TypeScript, Rust, each proven against the `cart_hash` vectors. Details in `PLAN.md`.
