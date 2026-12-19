@@ -15,6 +15,8 @@ import json
 import os
 import stat
 import threading
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -622,7 +624,7 @@ def test_a_key_is_written_once_and_a_second_submission_leaves_the_file_as_it_was
         signer, log_id="test", seq=1, head=ZERO_HASH, ts=json.loads(vector_submission())["ts"]
     )
     for submission in (vector_submission(), other):
-        with pytest.raises(AnchorError, match="already stored at this key"):
+        with pytest.raises(AnchorError, match="something is already stored at this key"):
             sink.append(submission)
     assert stored(tmp_path / "anchors") == before
     assert len(before) == 1
@@ -941,3 +943,279 @@ def test_the_file_sink_is_an_anchor_sink(sink: FileAnchorSink) -> None:
     """The protocol `Log` is written against is the one the file sink meets."""
     assert isinstance(sink, AnchorSink)
     assert not isinstance(object(), AnchorSink)
+
+
+# --- found by review ---------------------------------------------------------
+
+
+def patched(source: bytes, /, **members: object) -> AnchorReceipt:
+    """A receipt for `source` whose members were then set behind the class's back."""
+    receipt = AnchorReceipt(source)
+    for name, value in members.items():
+        object.__setattr__(receipt, name, value)
+    return receipt
+
+
+def bare(**members: object) -> AnchorReceipt:
+    """An `AnchorReceipt` that was never parsed, with only these members set."""
+    receipt = AnchorReceipt.__new__(AnchorReceipt)
+    for name, value in members.items():
+        object.__setattr__(receipt, name, value)
+    return receipt
+
+
+FORGED_ANSWERS: dict[str, Any] = {
+    "the line swapped after parsing": lambda line: patched(line, line=changed(line, sig="")),
+    "another receipt dressed as this one": lambda line: patched(
+        vector_receipt(), log_id="test", seq=0, head=json.loads(line)["head"]
+    ),
+    "never parsed, members set by hand": lambda line: bare(
+        line=b"{}", log_id="test", seq=0, head=json.loads(line)["head"]
+    ),
+    "never parsed, no members": lambda line: bare(),
+    "the line as text": lambda line: patched(line, line=line.decode("ascii")),
+}
+"""`AnchorReceipt` objects whose members do not say what a parse of a stored line says."""
+
+
+@pytest.mark.parametrize("name", sorted(FORGED_ANSWERS))
+def test_a_receipt_object_changed_behind_the_class_is_read_again_from_its_line(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, name: str
+) -> None:
+    """The record names the bytes the sink's object carries, parsed here, or nothing is
+    written. Never members that a parse of those bytes would not give."""
+    log = open_log(tmp_path / "log", signer, Scripted(sink, FORGED_ANSWERS[name]))
+    if name == "the line swapped after parsing":
+        entry = log.anchor().entry
+        [data] = stored(tmp_path / "anchors").values()
+        unsigned = changed(data.removesuffix(b"\n"), sig="")
+        assert entry.oracle_ref == sha256_of(unsigned)
+        return
+    with pytest.raises(LogUnavailable, match="is not one|does not name the head"):
+        log.anchor()
+    assert types_of(tmp_path / "log") == ["boot"]
+
+
+def test_a_receipts_members_cannot_be_set_or_deleted() -> None:
+    """What the line said when it was parsed is what the object says from then on."""
+    receipt = AnchorReceipt(vector_receipt())
+    for name in ("line", "head", "log_id", "seq", "other"):
+        with pytest.raises((TypeError, AttributeError), match="cannot be changed|no attribute"):
+            setattr(receipt, name, 0)
+    with pytest.raises(TypeError, match="cannot be changed"):
+        del receipt.line
+    assert receipt.line == vector_receipt()
+
+
+@pytest.mark.parametrize("kid", ["Free text: pay account 42", "", "a" * 33, 12345, None, ["x"]])
+def test_a_sink_signer_whose_kid_breaks_its_rule_signs_and_stores_nothing(
+    tmp_path: Path, kid: object
+) -> None:
+    """The `kid` goes into the receipt as `sink`, so it is held to the rule first."""
+
+    class Named:
+        """A signer with this `kid` that fails the test if asked to sign."""
+
+        def __init__(self) -> None:
+            """Take the kid under test."""
+            self.kid = kid
+
+        def sign(self, domain: bytes, data: bytes) -> bytes:
+            """Fail the test."""
+            raise AssertionError("asked to sign")
+
+    with pytest.raises(AnchorError, match="sink"):
+        FileAnchorSink(tmp_path / "anchors", Named()).append(vector_submission())  # type: ignore[arg-type]
+    assert not (tmp_path / "anchors").exists()
+
+
+def test_a_receipt_is_checked_against_the_receipt_rules_before_it_is_stored(
+    tmp_path: Path, sink: FileAnchorSink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sink clock that names no instant makes no receipt, and the key stays free."""
+    monkeypatch.setattr(anchor_module, "_ts_now", lambda: "2026-10-10T25:00:00.000Z")
+    with pytest.raises(AnchorError, match="sink_ts"):
+        sink.append(vector_submission())
+    assert not (tmp_path / "anchors").exists()
+    monkeypatch.undo()
+    assert sink.append(vector_submission()).seq == 1
+
+
+def test_anchor_called_from_inside_the_sink_is_refused_and_the_outer_call_goes_on(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink
+) -> None:
+    """The same thread would wait for itself. The inner call raises and submits nothing."""
+    inner: list[str] = []
+
+    class Reentrant(Scripted):
+        """Calls `log.anchor()` from inside the sink call."""
+
+        def append(self, submission: bytes) -> AnchorReceipt:
+            """Try to anchor again, note the refusal, then store."""
+            try:
+                log.anchor()
+            except LogUnavailable as e:
+                inner.append(str(e))
+            return super().append(submission)
+
+    seen = Reentrant(sink)
+    log = open_log(tmp_path / "log", signer, seen)
+    assert log.anchor().entry.seq == 1
+    assert inner == ["anchor() was called from inside the sink it is asking"]
+    assert seen.seqs() == [0]
+    assert log.anchor().entry.seq == 2
+
+
+@pytest.mark.parametrize("error", [ValueError, RuntimeError, KeyError, AnchorError, OSError])
+def test_any_exception_from_the_sink_is_log_unavailable(
+    tmp_path: Path, signer: SoftwareSigner, error: type[Exception]
+) -> None:
+    """Not only the errors a network raises."""
+
+    class Raising:
+        """A sink that raises `error`."""
+
+        def append(self, submission: bytes) -> AnchorReceipt:
+            """Raise."""
+            raise error("no")
+
+    log = open_log(tmp_path / "log", signer, Raising())
+    with pytest.raises(LogUnavailable, match=f"the anchor sink raised {error.__name__}"):
+        log.anchor()
+
+
+def test_an_interrupt_out_of_the_sink_passes_through_and_the_seq_is_spent(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink
+) -> None:
+    """A `KeyboardInterrupt` is not turned into anything, and the sink may have stored the
+    submission before it: the next call moves the head first."""
+
+    class Interrupted(Scripted):
+        """Stores the first submission, then is interrupted."""
+
+        def append(self, submission: bytes) -> AnchorReceipt:
+            """Interrupt the first call after storing; store the rest."""
+            receipt = super().append(submission)
+            if len(self.seen) == 1:
+                raise KeyboardInterrupt
+            return receipt
+
+    seen = Interrupted(sink)
+    log = open_log(tmp_path / "log", signer, seen)
+    with pytest.raises(KeyboardInterrupt):
+        log.anchor()
+    log.anchor()
+    assert seen.seqs() == [0, 1]
+    assert types_of(tmp_path / "log") == ["boot", "heartbeat", "anchor"]
+
+
+def test_a_log_is_not_opened_with_something_that_is_not_a_sink(
+    tmp_path: Path, signer: SoftwareSigner
+) -> None:
+    """Refused at the open, before anything is written, not at the first anchor."""
+    (tmp_path / "log").mkdir()
+    for wrong in ("not a sink", 0, object()):
+        with pytest.raises(TypeError, match="anchor: not an AnchorSink"):
+            open_log(tmp_path / "log", signer, wrong)  # type: ignore[arg-type]
+    assert list((tmp_path / "log").iterdir()) == []
+
+
+def test_the_submission_carries_the_gates_clock_at_the_call(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ts` is the wall clock `Log` reads when it builds the submission."""
+    seen = Scripted(sink)
+    log = open_log(tmp_path / "log", signer, seen)
+    monkeypatch.setattr(log_module, "_ts_now", lambda: "2099-01-02T03:04:05.678Z")
+    log.anchor()
+    assert [s["ts"] for s in seen.seen] == ["2099-01-02T03:04:05.678Z"]
+
+
+def test_the_sinks_clock_is_utc_whatever_the_local_zone(
+    sink: FileAnchorSink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sink_ts` ends in `Z`, so it is read in UTC: nine hours east of it, still UTC."""
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        before = datetime.now(UTC)
+        sink_ts = json.loads(sink.append(vector_submission()).line)["sink_ts"]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    stamped = datetime.strptime(sink_ts, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    assert abs(stamped - before) < timedelta(minutes=5)
+
+
+def test_the_largest_seq_a_record_can_carry_is_a_submission_and_a_receipt(
+    tmp_path: Path, sink: FileAnchorSink, signer: SoftwareSigner
+) -> None:
+    """2^53 - 1 is accepted, next to the 2^53 that is refused; its key is 16 digits."""
+    top = signed_submission(
+        signer, log_id="test", seq=2**53 - 1, head=ZERO_HASH, ts="2026-10-10T00:00:00.000Z"
+    )
+    assert sink.append(top).seq == 2**53 - 1
+    assert list(stored(tmp_path / "anchors")) == ["test/9007199254740991.json"]
+
+
+@pytest.mark.parametrize("error", [ValueError, RuntimeError, OSError])
+def test_any_exception_from_a_signer_is_a_signing_error(
+    tmp_path: Path, error: type[Exception]
+) -> None:
+    """From `sign` and from `kid`, for the gate's submission and the sink's receipt."""
+
+    class SignRaises:
+        """A signer whose `sign` raises `error`."""
+
+        kid = "gate-test-1"
+
+        def sign(self, domain: bytes, data: bytes) -> bytes:
+            """Raise."""
+            raise error("no")
+
+    class KidRaises:
+        """A signer whose `kid` raises `error`."""
+
+        @property
+        def kid(self) -> str:
+            """Raise."""
+            raise error("no")
+
+        def sign(self, domain: bytes, data: bytes) -> bytes:
+            """Fail the test if asked."""
+            raise AssertionError("asked to sign")
+
+    good = {"log_id": "test", "seq": 1, "head": ZERO_HASH, "ts": "2026-10-10T00:00:00.000Z"}
+    for broken in (SignRaises(), KidRaises()):
+        with pytest.raises(SigningError, match=error.__name__):
+            signed_submission(broken, **good)  # type: ignore[arg-type]
+        with pytest.raises(AnchorError, match="cannot sign the receipt"):
+            FileAnchorSink(tmp_path / "anchors", broken).append(vector_submission())
+    assert not (tmp_path / "anchors").exists()
+
+
+def test_a_sink_directory_the_os_refuses_as_a_path_is_an_anchor_error(
+    sink_signer: SoftwareSigner,
+) -> None:
+    """An embedded NUL is a `ValueError` from the OS call, and is reported like any other."""
+    with pytest.raises(AnchorError, match="cannot create the receipt file"):
+        FileAnchorSink(Path("anchors\x00"), sink_signer).append(vector_submission())
+
+
+@pytest.mark.parametrize("what", ["a directory", "an empty file", "a link to nowhere"])
+def test_anything_already_at_the_key_is_refused_and_left_alone(
+    tmp_path: Path, sink: FileAnchorSink, what: str
+) -> None:
+    """Not only a receipt: the key is taken by whatever is there."""
+    key = tmp_path / "anchors" / "test" / "0000000000000001.json"
+    key.parent.mkdir(parents=True)
+    if what == "a directory":
+        key.mkdir()
+    elif what == "an empty file":
+        key.write_bytes(b"")
+    else:
+        key.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(AnchorError, match="something is already stored at this key"):
+        sink.append(vector_submission())
+    assert not (tmp_path / "nowhere").exists()
+    assert key.is_symlink() or key.is_dir() or key.read_bytes() == b""

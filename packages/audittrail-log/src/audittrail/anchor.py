@@ -4,8 +4,9 @@
 A submission names one head of one log and is signed by the gate under the anchor domain. A
 sink stores it once and answers with a receipt, which names the same head and carries the
 sink's own clock. `Log.anchor` is the only caller that makes a submission.
-Verifies no signature: not the gate's on a submission, not the sink's on a receipt. The
-external verifier does that from the keyring (SPEC §5 check 8). Not here: the S3 sink.
+Verifies no signature: not the gate's on a submission, not the sink's on a receipt. Whether
+a verifier requires the sink's is issue #42. The file sink does not keep submissions, so
+nothing can check the gate's signature on one afterwards. Not here: the S3 sink.
 """
 
 from __future__ import annotations
@@ -58,19 +59,35 @@ class AnchorError(Exception):
 class AnchorReceipt:
     """One sink receipt: its canonical bytes and the head it names. Final; not copyable.
 
-    Built only from bytes that pass the SPEC §3.7 rules for a receipt. Does not show that a
-    sink signed it: `sig` may be empty, and a signature that is there is not verified here.
+    Built from bytes that pass the SPEC §3.7 rules for a receipt, and its members cannot be
+    set or deleted afterwards. Does not show that a sink signed it: `sig` may be empty, and
+    a signature that is there is not verified here. Not proof against code that goes
+    around the class with `object.__setattr__`; `Log` parses a sink's answer again from
+    its line for that reason.
     """
 
     __slots__ = ("head", "line", "log_id", "seq")
 
+    line: bytes
+    head: str
+    log_id: str
+    seq: int
+
     def __init__(self, line: bytes) -> None:
         """Parse `line` strictly and keep it. Raises `AnchorError` on any rule it breaks."""
         fields = _parsed_receipt(line)
-        self.line: bytes = line
-        self.head: str = fields["head"]
-        self.log_id: str = fields["log_id"]
-        self.seq: int = fields["seq"]
+        object.__setattr__(self, "line", line)
+        object.__setattr__(self, "head", fields["head"])
+        object.__setattr__(self, "log_id", fields["log_id"])
+        object.__setattr__(self, "seq", fields["seq"])
+
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        """Refuse every assignment; a receipt is what its line said when it was parsed."""
+        raise TypeError("AnchorReceipt cannot be changed")
+
+    def __delattr__(self, name: str) -> NoReturn:
+        """Refuse every deletion, for the same reason."""
+        raise TypeError("AnchorReceipt cannot be changed")
 
     def __init_subclass__(cls, **kwargs: object) -> NoReturn:
         """Refuse every subclass, so none can skip the receipt rules."""
@@ -102,7 +119,9 @@ class FileAnchorSink:
     and `seq` is refused and the stored file is left as it was. Signs each receipt with its
     own signer under the anchor-receipt domain. Does not verify the submission's signature
     and does not keep the submission. Not tamper-proof: whoever can write the directory can
-    replace a receipt, which is why a real deployment uses an object-locked bucket.
+    replace a receipt or put a link where a log's directory goes, which is why a real
+    deployment uses an object-locked bucket. Has no timeout; its calls are local file
+    operations.
     """
 
     def __init__(self, directory: Path, signer: Signer) -> None:
@@ -113,29 +132,35 @@ class FileAnchorSink:
     def append(self, submission: bytes) -> AnchorReceipt:
         """Sign a receipt for `submission`, store it at its key, and return it.
 
-        Raises `AnchorError` when the submission breaks SPEC §3.7, when the signer fails,
-        when a receipt is already stored at the key, and when the file cannot be written
-        and fsynced. Does not retry and does not remove a file a failed write left behind.
+        Raises `AnchorError` when the submission breaks SPEC §3.7, when the signer fails or
+        its `kid` breaks its rule, when anything is already at the key, and when the file
+        cannot be written and fsynced. The receipt is checked against the receipt rules
+        before it is stored, so nothing that is not a receipt is written whole. Does not
+        retry and does not remove a file a failed write left behind: that key then stays
+        taken by bytes that are not a receipt.
         """
         fields = parse_submission(submission)
         name = f"{fields['seq']:016d}.json"
-        receipt = self._signed_receipt(fields, f"{fields['log_id']}/{name}")
-        _store_once(self._dir / fields["log_id"], name, receipt)
-        return AnchorReceipt(receipt)
+        receipt = AnchorReceipt(self._signed_receipt(fields, f"{fields['log_id']}/{name}"))
+        _store_once(self._dir / fields["log_id"], name, receipt.line)
+        return receipt
 
     def _signed_receipt(self, submission: dict[str, Any], entry: str) -> bytes:
         """Return the canonical receipt for a parsed submission, signed by this sink.
 
-        `sink_ts` is this process's wall clock. Does not store anything.
+        `sink_ts` is this process's wall clock. The signer's `kid` is held to its rule
+        before the signer is asked for a signature. Does not store anything.
         """
         try:
+            sink = _kid_of(self._signer)
+            _require_rule("sink", "kid", sink)
             fields: dict[str, Any] = {
                 "entry": entry,
                 "head": submission["head"],
                 "log_id": submission["log_id"],
                 "proof": "",
                 "seq": submission["seq"],
-                "sink": _kid_of(self._signer),
+                "sink": sink,
                 "sink_ts": _ts_now(),
                 "v": 1,
             }
@@ -268,15 +293,17 @@ def _signature_text(signer: Signer, domain: bytes, fields: dict[str, Any]) -> st
 def _store_once(directory: Path, name: str, line: bytes) -> None:
     """Create `directory/name` exclusively with `line` and a newline, and fsync it.
 
-    The directory is created if it is not there, and both it and its parent are fsynced
-    after the file is, so the new names survive a power loss. A file already at the name
-    is `AnchorError` and is not opened. Does not remove a file whose write failed.
+    The directory is created if it is not there, mode 0700, and both it and its parent
+    are fsynced after the file is. Missing directories above it are created too, with the
+    mode the umask gives, and are not fsynced: a sink directory made by this call can be
+    lost with the power. Anything already at the name, a receipt or not, is `AnchorError`
+    and is not opened. Does not remove a file whose write failed.
     """
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
         fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as e:
-        raise AnchorError("a receipt is already stored at this key") from e
+        raise AnchorError("something is already stored at this key") from e
     except (OSError, ValueError) as e:
         raise AnchorError(f"cannot create the receipt file: {e}") from e
     try:
