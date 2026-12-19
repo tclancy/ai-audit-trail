@@ -1,5 +1,6 @@
 """ai-audit-trail: log. See SPEC.md. Exposes `Record`, `Log`, `Approved`, `Keyring`, errors."""
 
+from audittrail.anchor import AnchorError, AnchorReceipt, AnchorSink, FileAnchorSink
 from audittrail.approved import Approved, Candidate, GateError, InMemorySeenStore, SeenStore
 from audittrail.keyring import Key, Keyring, KeyringError
 from audittrail.log import DecisionFields, Log, LogUnavailable, Receipt
@@ -26,6 +27,10 @@ from audittrail.signing import (
 )
 
 __all__ = [
+    "AnchorError",
+    "AnchorReceipt",
+    "AnchorSink",
+    "FileAnchorSink",
     "Approved",
     "Candidate",
     "GateError",
