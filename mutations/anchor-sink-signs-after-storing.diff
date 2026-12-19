@@ -1,14 +1,14 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..42d257f 100644
+index 85e0cda..1093c88 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -119,8 +119,8 @@ class FileAnchorSink:
+@@ -141,8 +141,8 @@ class FileAnchorSink:
          """
          fields = parse_submission(submission)
          name = f"{fields['seq']:016d}.json"
 +        _store_once(self._dir / fields["log_id"], name, b"{}")
-         receipt = self._signed_receipt(fields, f"{fields['log_id']}/{name}")
--        _store_once(self._dir / fields["log_id"], name, receipt)
-         return AnchorReceipt(receipt)
+         receipt = AnchorReceipt(self._signed_receipt(fields, f"{fields['log_id']}/{name}"))
+-        _store_once(self._dir / fields["log_id"], name, receipt.line)
+         return receipt
  
      def _signed_receipt(self, submission: dict[str, Any], entry: str) -> bytes:

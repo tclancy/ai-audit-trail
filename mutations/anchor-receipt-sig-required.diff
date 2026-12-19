@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..ba7a657 100644
+index 85e0cda..0b74847 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -188,8 +188,7 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
+@@ -213,8 +213,7 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
          raise AnchorError("entry: value does not match its rule")
      if fields["proof"] != "":
          raise AnchorError("proof: not empty")

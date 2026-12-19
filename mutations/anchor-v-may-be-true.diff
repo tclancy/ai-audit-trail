@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..2fa8bb2 100644
+index 85e0cda..5c09f97 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -222,7 +222,7 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
+@@ -247,7 +247,7 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
      seq = fields["seq"]
      if type(seq) is not int or not 0 <= seq < _SEQ_LIMIT:
          raise AnchorError("seq: not an integer a record could carry")

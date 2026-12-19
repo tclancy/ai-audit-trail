@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..b46ebd1 100644
+index 85e0cda..f17c6b1 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -40,7 +40,7 @@ RECEIPT_FIELDS = frozenset(
+@@ -41,7 +41,7 @@ RECEIPT_FIELDS = frozenset(
  )
  """SPEC §3.7: every member of a sink receipt, and no other."""
  

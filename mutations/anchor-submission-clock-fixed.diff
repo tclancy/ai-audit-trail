@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..7cb43e0 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -418,7 +418,7 @@ class Log:
+         """
+         try:
+             return signed_submission(
+-                signer, log_id=self._log_id, seq=head.seq, head=head_hash, ts=_ts_now()
++                signer, log_id=self._log_id, seq=head.seq, head=head_hash, ts=head.ts
+             )
+         except (AnchorError, SigningError) as e:
+             raise LogUnavailable(f"cannot build the anchor submission: {e}") from e

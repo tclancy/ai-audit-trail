@@ -1,0 +1,16 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..e2673ac 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -267,10 +267,7 @@ def _kid_of(signer: Signer) -> str:
+ 
+     Does not check the kid's shape; the caller's rules do. Does not catch a `BaseException`.
+     """
+-    try:
+-        return signer.kid
+-    except Exception as e:  # noqa: BLE001 - re-raised as the typed error, never continued
+-        raise SigningError(f"the signer's kid raised {type(e).__name__}") from e
++    return signer.kid
+ 
+ 
+ def _signature_text(signer: Signer, domain: bytes, fields: dict[str, Any]) -> str:

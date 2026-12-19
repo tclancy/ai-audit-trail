@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 7edc8dd..a96c785 100644
+index b69f5d7..7dae78e 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -396,7 +396,7 @@ class Log:
+@@ -420,7 +420,7 @@ class Log:
              return signed_submission(
-                 self._signer, log_id=self._log_id, seq=head.seq, head=head_hash, ts=_ts_now()
+                 signer, log_id=self._log_id, seq=head.seq, head=head_hash, ts=_ts_now()
              )
 -        except (AnchorError, SigningError) as e:
 +        except AnchorError as e:

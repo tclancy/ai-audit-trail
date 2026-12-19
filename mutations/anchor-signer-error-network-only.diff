@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..d15b086 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -283,7 +283,7 @@ def _signature_text(signer: Signer, domain: bytes, fields: dict[str, Any]) -> st
+     data = canonical_bytes(fields)
+     try:
+         signature = signer.sign(domain, data)
+-    except Exception as e:  # noqa: BLE001 - re-raised as the typed error, never continued
++    except OSError as e:
+         raise SigningError(f"the signer raised {type(e).__name__}") from e
+     if type(signature) is not bytes or len(signature) != SIGNATURE_BYTES:
+         raise SigningError("the signer did not return a 64-byte signature")

@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..df8d458 100644
+index 85e0cda..dd0e9c4 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -139,7 +139,7 @@ class FileAnchorSink:
+@@ -164,7 +164,7 @@ class FileAnchorSink:
                  "sink_ts": _ts_now(),
                  "v": 1,
              }

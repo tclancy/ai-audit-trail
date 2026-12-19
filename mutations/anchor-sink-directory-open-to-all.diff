@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..50487a4 100644
+index 85e0cda..9c6539a 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -273,7 +273,7 @@ def _store_once(directory: Path, name: str, line: bytes) -> None:
-     is `AnchorError` and is not opened. Does not remove a file whose write failed.
+@@ -300,7 +300,7 @@ def _store_once(directory: Path, name: str, line: bytes) -> None:
+     and is not opened. Does not remove a file whose write failed.
      """
      try:
 -        os.makedirs(directory, mode=0o700, exist_ok=True)
 +        os.makedirs(directory, mode=0o755, exist_ok=True)
          fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
      except FileExistsError as e:
-         raise AnchorError("a receipt is already stored at this key") from e
+         raise AnchorError("something is already stored at this key") from e

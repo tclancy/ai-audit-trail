@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..6ccd662 100644
+index 85e0cda..145c231 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -217,7 +217,6 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
+@@ -242,7 +242,6 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
      These four are in a submission and in a receipt alike. `v` is the integer 1 and `seq`
      an integer from 0 to 2^53 - 1; a `bool` is neither.
      """

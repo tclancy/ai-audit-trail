@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 7edc8dd..10fd60a 100644
+index b69f5d7..5a236d3 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -413,7 +413,7 @@ class Log:
+@@ -437,7 +437,7 @@ class Log:
              "input_ref": ZERO_HASH,
              "cart_hash": head_hash,
              "oracle": "not_consulted",

@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..ebb4a37 100644
+index 85e0cda..36a872b 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -207,7 +207,6 @@ def _parsed(line: bytes, members: frozenset[str], what: str) -> dict[str, Any]:
+@@ -232,7 +232,6 @@ def _parsed(line: bytes, members: frozenset[str], what: str) -> dict[str, Any]:
  def _require_submission_values(fields: dict[str, Any]) -> None:
      """Raise `AnchorError` unless a submission's values but `sig` match their rules."""
      _require_head_of_a_log(fields)

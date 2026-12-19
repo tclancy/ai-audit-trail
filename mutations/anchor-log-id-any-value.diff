@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..bf84c8e 100644
+index 85e0cda..1769b71 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -218,7 +218,6 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
+@@ -243,7 +243,6 @@ def _require_head_of_a_log(fields: dict[str, Any]) -> None:
      an integer from 0 to 2^53 - 1; a `bool` is neither.
      """
      _require_rule("head", "prev", fields["head"])

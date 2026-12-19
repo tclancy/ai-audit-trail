@@ -1,8 +1,8 @@
 diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
-index b34e6b9..f030ecf 100644
+index 85e0cda..e639c59 100644
 --- a/packages/audittrail-log/src/audittrail/anchor.py
 +++ b/packages/audittrail-log/src/audittrail/anchor.py
-@@ -182,7 +182,6 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
+@@ -207,7 +207,6 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
      """
      fields = _parsed(line, RECEIPT_FIELDS, "receipt")
      _require_head_of_a_log(fields)
