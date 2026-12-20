@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,11 +32,15 @@ NOW = "2026-10-10T00:01:00.000Z"
 
 
 def run(
-    files: list[Path], keyring: Path, capsys: pytest.CaptureFixture[str], now: str = NOW
+    files: list[Path],
+    keyring: Path,
+    capsys: pytest.CaptureFixture[str],
+    now: str = NOW,
+    boot_config: Path = BOOT_CONFIG,
 ) -> tuple[int, dict[str, Any]]:
     """Run the CLI in-process at the clock `now` and return (exit code, report)."""
     argv = ["--keyring", str(keyring), "--reasons", str(REASONS)]
-    argv += ["--boot-config", str(BOOT_CONFIG), "--now", now]
+    argv += ["--boot-config", str(boot_config), "--now", now]
     code = main([*argv, *map(str, files)])
     report = json.loads(capsys.readouterr().out)
     return code, report
@@ -57,15 +62,39 @@ def keyring_for(name: str) -> Path:
     return own if own.exists() else VECTORS / "keyring.json"
 
 
+def boot_config_for(name: str) -> Path:
+    """The vector's own boot configuration if it has one, else the shared one."""
+    own = VECTORS / name / "boot-config.txt"
+    return own if own.exists() else BOOT_CONFIG
+
+
+EXPECT = re.compile(r"check=([1-9][0-9]?)(?: name=([a-z_]+))? exit=2\n")
+CHECK_8_NAMES = {"receipt_invalid", "fork", "anchor_unmatched", "clock_bound", "anchor_gap"}
+
+
+def expected(name: str) -> tuple[int, str | None]:
+    """The check number in a negative vector's `vector.expect`, and the name beside it.
+
+    A check 8 vector carries one of the five names of SPEC §5 check 8; no other vector
+    carries a name. Anything else in the file fails here."""
+    found = EXPECT.fullmatch((VECTORS / name / "vector.expect").read_text(encoding="ascii"))
+    assert found is not None, name
+    check, rule = int(found[1]), found[2]
+    assert (rule in CHECK_8_NAMES) if check == 8 else (rule is None), name
+    return check, rule
+
+
 def expected_check(name: str) -> int:
     """The check number in a negative vector's `vector.expect`."""
-    text = (VECTORS / name / "vector.expect").read_text(encoding="ascii")
-    assert text.startswith("check=") and text.rstrip().endswith("exit=2")
-    return int(text.split()[0].removeprefix("check="))
+    return expected(name)[0]
 
 
 POSITIVE = sorted(p.name for p in (VECTORS / "positive").iterdir())
-NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
+EVERY_NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
+NEGATIVE = [n for n in EVERY_NEGATIVE if expected_check(f"negative/{n}") != 8]
+"""The negative vectors that fail a check the verifier runs."""
+CHECK_8_NEGATIVE = [n for n in EVERY_NEGATIVE if expected_check(f"negative/{n}") == 8]
+"""The negative vectors that fail check 8 alone, which is not built."""
 
 
 @pytest.mark.parametrize("name", POSITIVE)
@@ -79,7 +108,9 @@ def test_every_positive_vector_passes_every_check_run_with_its_hashes_and_exits_
     `not_implemented` is empty.
     """
     vector = f"positive/{name}"
-    code, report = run(vector_files(vector), keyring_for(vector), capsys, now_for(vector))
+    code, report = run(
+        vector_files(vector), keyring_for(vector), capsys, now_for(vector), boot_config_for(vector)
+    )
     assert code == 4, report
     assert report["not_implemented"] == [8, 10]
     assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 7, 9]
@@ -104,6 +135,39 @@ def test_every_negative_vector_fails_at_its_expected_check(
     assert report["failures"][0]["check"] == want
     assert report["failures"][0]["file"].endswith(".jsonl")
     assert isinstance(report["failures"][0]["line"], int)
+
+
+def test_the_vectors_that_fail_check_8_alone_are_the_33_of_issue_90() -> None:
+    """The split of the negative vectors is not empty on either side, and loses none.
+
+    The two tests around this one are parametrized over the two lists; over an empty list
+    either would pass having run nothing."""
+    assert len(CHECK_8_NEGATIVE) == 33
+    assert len(NEGATIVE) >= 45
+    assert sorted(NEGATIVE + CHECK_8_NEGATIVE) == EVERY_NEGATIVE
+    assert {expected(f"negative/{n}")[1] for n in CHECK_8_NEGATIVE} == CHECK_8_NAMES
+
+
+@pytest.mark.parametrize("name", CHECK_8_NEGATIVE)
+def test_a_vector_that_fails_check_8_alone_passes_every_check_that_runs(
+    name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 4 with checks 1–7 and 9 passed: nothing but check 8 can refuse the vector.
+
+    Check 8 is not built, and the verifier is not given the vector's `anchors` directory, so
+    this does not show the vector is refused. It shows the log beside the anchors is sound
+    under the vector's own keyring and boot configuration, which is what makes its
+    `vector.expect` true of check 8 and of no earlier check. When check 8 is built this test
+    fails at `not_implemented` and is replaced by one that expects exit 2 and the name.
+    """
+    vector = f"negative/{name}"
+    code, report = run(
+        vector_files(vector), keyring_for(vector), capsys, now_for(vector), boot_config_for(vector)
+    )
+    assert code == 4, report
+    assert report["not_implemented"] == [8, 10]
+    assert report["checks_passed"] == [1, 2, 3, 4, 5, 6, 7, 9]
+    assert report["failures"] == []
 
 
 def test_a_deleted_line_is_a_seq_gap_and_an_edited_byte_breaks_the_chain_after_it(

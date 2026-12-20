@@ -13,7 +13,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "spec" / "vectors"
-NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir())
+
+
+def fails_without_anchors(name: str) -> bool:
+    """Whether a negative vector's log fails on its own: every one but a check 8 vector.
+
+    A check 8 vector's log is sound; what is wrong is in its `anchors` directory, which the
+    benchmark is never given."""
+    expect = (VECTORS / "negative" / name / "vector.expect").read_text(encoding="ascii")
+    return not expect.startswith("check=8 ")
+
+
+NEGATIVE = sorted(p.name for p in (VECTORS / "negative").iterdir() if fails_without_anchors(p.name))
 
 
 def arguments(vector: str, records: int, runner: str = "test-runner") -> list[str]:
@@ -72,7 +83,7 @@ def test_there_are_negative_vectors_to_try() -> None:
 def test_a_log_that_does_not_verify_fails_the_benchmark(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Every negative vector: exit 1, no speed printed, and the reason on stderr."""
+    """Every negative vector whose log fails: exit 1, no speed printed, the reason on stderr."""
     assert benchmark.main(arguments(f"negative/{name}", 1)) == 1
     captured = capsys.readouterr()
     assert captured.out == ""

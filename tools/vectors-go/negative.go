@@ -16,6 +16,7 @@ const (
 	checkSig       = 5
 	checkClocks    = 6
 	checkHeartbeat = 7
+	checkAnchors   = 8
 	checkReason    = 9
 )
 

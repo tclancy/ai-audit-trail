@@ -52,8 +52,8 @@ NEGATIVE = vectors("negative")
 def test_the_vector_lists_are_not_empty() -> None:
     """The parametrized tests below prove nothing over an empty list."""
     assert len(POSITIVE) >= 15
-    assert len(NEGATIVE) >= 42
-    assert {expected_check(name) for name in NEGATIVE} >= {1, 2, 4, 5, 6, 7, 9}
+    assert len(NEGATIVE) >= 78
+    assert {expected_check(name) for name in NEGATIVE} >= {1, 2, 4, 5, 6, 7, 8, 9}
 
 
 def test_the_package_exports_it() -> None:
@@ -79,8 +79,8 @@ def test_every_tail_of_a_positive_vector_passes(name: str) -> None:
 
 @pytest.mark.parametrize("name", NEGATIVE)
 def test_a_negative_vector_fails_at_its_check_if_that_is_one_of_the_five(name: str) -> None:
-    """A vector that fails check 1 to 5 fails here at that check. One that fails check 6, 7
-    or 9 passes: those are not run."""
+    """A vector that fails check 1 to 5 fails here at that check. One that fails check 6, 7,
+    8 or 9 passes: those are not run."""
     check = expected_check(name)
     failure = verify_lines(lines_of(name), keyring_for(name))
     if check > 5:

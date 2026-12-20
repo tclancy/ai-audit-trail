@@ -9,7 +9,9 @@ import (
 
 // allVectors returns every vector of SPEC §11 in a fixed order.
 func (g *generator) allVectors() []vector {
-	return append(g.positiveVectors(), g.negativeVectors()...)
+	all := append(g.positiveVectors(), g.anchorPositives()...)
+	all = append(all, g.negativeVectors()...)
+	return append(all, g.anchorNegatives()...)
 }
 
 // positiveVectors returns the vectors a verifier must accept with exit 0.

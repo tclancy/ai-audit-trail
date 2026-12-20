@@ -55,8 +55,8 @@ func TestGenerateRefusesNonEmptyOut(t *testing.T) {
 func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "positive")
-	if len(dirs) != 17 {
-		t.Fatalf("want 17 positive vectors, got %d", len(dirs))
+	if len(dirs) != 28 {
+		t.Fatalf("want 28 positive vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
 		lines := readLog(t, dir)
@@ -77,15 +77,11 @@ func TestPositiveVectorsPassEveryCheck(t *testing.T) {
 func TestNegativeVectorsFailAtTheirExpectedCheck(t *testing.T) {
 	out := generated(t)
 	dirs := vectorDirs(t, out, "negative")
-	if len(dirs) != 45 {
-		t.Fatalf("want 45 negative vectors, got %d", len(dirs))
+	if len(dirs) != 78 {
+		t.Fatalf("want 78 negative vectors, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
-		raw, _ := os.ReadFile(filepath.Join(dir, "vector.expect"))
-		var want int
-		if _, err := fmt.Sscanf(string(raw), "check=%d exit=2\n", &want); err != nil {
-			t.Fatalf("%s: bad vector.expect %q", dir, raw)
-		}
+		want, _ := expected(t, dir)
 		if got := firstFailingCheck(t, out, dir, readLog(t, dir)); got != want {
 			t.Errorf("%s: first failing check is %d, vector.expect says %d", filepath.Base(dir), got, want)
 		}
@@ -388,16 +384,40 @@ func TestTSVectorsMatchThePatternAndNameNoInstant(t *testing.T) {
 	}
 }
 
-func TestNoTwoNegativeVectorsShareLogBytes(t *testing.T) {
+// TestNoTwoNegativeVectorsHoldTheSameInput compares everything a verifier is
+// given for a vector: its log files, its anchor directory, and its own
+// keyring and boot configuration when it has them. Check 8 negatives share a
+// log and differ only under anchors/ or in the keyring, so the log bytes
+// alone do not tell them apart. vector.expect and vector.now are left out.
+func TestNoTwoNegativeVectorsHoldTheSameInput(t *testing.T) {
 	out := generated(t)
 	seen := map[string]string{}
 	for _, dir := range vectorDirs(t, out, "negative") {
-		key := string(bytes.Join(readLogFiles(t, dir), []byte{0}))
+		key := inputBytes(t, dir)
 		if other, dup := seen[key]; dup {
-			t.Errorf("%s and %s have identical log bytes", filepath.Base(other), filepath.Base(dir))
+			t.Errorf("%s and %s hold the same input", filepath.Base(other), filepath.Base(dir))
 		}
 		seen[key] = dir
 	}
+}
+
+// inputBytes is every file of a vector but vector.expect and vector.now, as
+// path and bytes in path order.
+func inputBytes(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == "vector.expect" || d.Name() == "vector.now" {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		b.WriteString(rel + "\x00" + string(mustRead(t, path)) + "\x00")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 func TestAnchorFilesVerifyUnderTheirOwnDomainsOnly(t *testing.T) {
@@ -428,10 +448,48 @@ func TestAnchorFilesVerifyUnderTheirOwnDomainsOnly(t *testing.T) {
 	}
 }
 
+// expected reads a negative vector's vector.expect: the check number and,
+// for a check 8 vector only, the name it fails under. Any other form fails
+// the test, as does a name on another check or a check 8 vector with none.
+func expected(t *testing.T, dir string) (int, string) {
+	t.Helper()
+	raw := string(mustRead(t, filepath.Join(dir, "vector.expect")))
+	m := regexp.MustCompile(`^check=([1-9][0-9]?)(?: name=([a-z_]+))? exit=2\n$`).FindStringSubmatch(raw)
+	if m == nil {
+		t.Fatalf("%s: bad vector.expect %q", dir, raw)
+	}
+	check, _ := strconv.Atoi(m[1])
+	if (check == checkAnchors) != (m[2] != "") {
+		t.Fatalf("%s: a name goes with check 8 and with no other: %q", dir, raw)
+	}
+	return check, m[2]
+}
+
 // firstFailingCheck returns the first of SPEC §5 checks 1, 2 (field set,
-// integer range and the §3.4 decision rules only), 3, 4, 5, 6, 9 that the log
-// fails, or 0 if none.
+// integer range and the §3.4 decision rules only), 3, 4, 5, 6, 7, 8, 9 that
+// the log fails, or 0 if none. Check 8 is run only for a vector that has an
+// anchors directory.
 func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
+	t.Helper()
+	if failed := failsBeforeAnchors(t, out, dir, lines); failed != 0 {
+		return failed
+	}
+	objs := make([]map[string]any, len(lines))
+	for i, l := range lines {
+		objs[i] = parse(t, l)
+	}
+	if len(anchorFailures(t, out, dir, lines, objs)) > 0 {
+		return checkAnchors
+	}
+	if !reasonsHold(t, objs) {
+		return checkReason
+	}
+	return 0
+}
+
+// failsBeforeAnchors returns the first of checks 1 to 7 that the log fails,
+// or 0 if none.
+func failsBeforeAnchors(t *testing.T, out, dir string, lines [][]byte) int {
 	t.Helper()
 	objs := make([]map[string]any, len(lines))
 	for i, l := range lines {
@@ -471,19 +529,36 @@ func firstFailingCheck(t *testing.T, out, dir string, lines [][]byte) int {
 			return 6
 		}
 	}
-	if !heartbeatsHold(objs, bootConfigLine(t, out), vectorNow(t, dir)) || !sinceHBHolds(objs) {
+	if !heartbeatsHold(objs, bootConfigFor(t, out, dir), vectorNow(t, dir)) || !sinceHBHolds(objs) {
 		return 7
-	}
-	sections := reasonSections(t)
-	for _, o := range objs {
-		if !sections[o["reason_v"].(json.Number).String()][o["reason"].(string)] {
-			return 9
-		}
 	}
 	return 0
 }
 
-// bootConfigLine reads the generated boot-config.txt without its newline.
+// reasonsHold is check 9: every record's reason is in the section of
+// spec/reasons.txt that its reason_v names.
+func reasonsHold(t *testing.T, objs []map[string]any) bool {
+	t.Helper()
+	sections := reasonSections(t)
+	for _, o := range objs {
+		if !sections[o["reason_v"].(json.Number).String()][o["reason"].(string)] {
+			return false
+		}
+	}
+	return true
+}
+
+// bootConfigFor is the configuration line a vector is verified with: its own
+// boot-config.txt if it has one, else the shared one.
+func bootConfigFor(t *testing.T, out, dir string) string {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, "boot-config.txt")); err == nil {
+		return bootConfigLine(t, dir)
+	}
+	return bootConfigLine(t, out)
+}
+
+// bootConfigLine reads the boot-config.txt in dir without its newline.
 func bootConfigLine(t *testing.T, out string) string {
 	t.Helper()
 	data := string(mustRead(t, filepath.Join(out, "boot-config.txt")))
@@ -914,6 +989,7 @@ func sigValid(obj map[string]any, pub ed25519.PublicKey, domain []byte) bool {
 
 type ringKey struct {
 	pub      ed25519.PublicKey
+	role     string
 	from, to int64
 }
 
@@ -934,6 +1010,7 @@ func loadKeyring(t *testing.T, path string) map[string]ringKey {
 		Keys []struct {
 			Kid  string `json:"kid"`
 			Pub  string `json:"pub"`
+			Role string `json:"role"`
 			From int64  `json:"valid_from_seq"`
 			To   *int64 `json:"valid_to_seq"`
 		} `json:"keys"`
@@ -959,7 +1036,7 @@ func loadKeyring(t *testing.T, path string) map[string]ringKey {
 		if k.To != nil {
 			to = *k.To
 		}
-		keys[k.Kid] = ringKey{pub: pub, from: k.From, to: to}
+		keys[k.Kid] = ringKey{pub: pub, role: k.Role, from: k.From, to: to}
 	}
 	return keys
 }
