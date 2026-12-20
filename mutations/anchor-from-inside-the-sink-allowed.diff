@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index b69f5d7..66a837a 100644
+index 306dc41..b48be64 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -285,9 +285,7 @@ class Log:
-         that the sink kept anything, does not decide when an anchor is due, and does not
-         retry.
+@@ -291,9 +291,7 @@ class Log:
+         Does not verify the receipt's signature, does not check that the sink kept anything,
+         does not decide when an anchor is due, and does not retry.
          """
 -        if self._anchoring_thread == threading.get_ident():
 -            raise LogUnavailable("anchor() was called from inside the sink it is asking")

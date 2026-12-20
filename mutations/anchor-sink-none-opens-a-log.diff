@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..8207c19 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -225,7 +225,7 @@ class Log:
+         self._template_hash = template_hash
+         self._model_id = model_id
+         self._policy_hash = policy_hash
+-        if not isinstance(anchor, AnchorSink):
++        if anchor is not None and not isinstance(anchor, AnchorSink):
+             raise TypeError("anchor: not an AnchorSink")
+         self._sink = anchor
+         self._anchored_at = _monotonic_ns()

@@ -1,0 +1,15 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..105ea84 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -418,7 +418,9 @@ def open_gate(
+     reasons = Reasons.load(reasons_path)
+     seed = _dev_seed(Path(seed_path), log_id, has_log)
+     signer = SoftwareSigner(KID, seed)
+-    sink = FileAnchorSink(
++    _sink_seed(Path(sink_seed_path))
++    sink = FileAnchorSink(Path(anchor_dir), SoftwareSigner(SINK_KID, seed))
++    FileAnchorSink(
+         Path(anchor_dir), SoftwareSigner(SINK_KID, _sink_seed(Path(sink_seed_path)))
+     )
+     if not has_log:

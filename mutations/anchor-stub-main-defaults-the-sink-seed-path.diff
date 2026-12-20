@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..1ed6e8f 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -529,7 +529,7 @@ def main() -> int:
+         Path(env["GATE_REASONS"]),
+         seed_path=Path(env["GATE_SEED"]),
+         anchor_dir=Path(env["GATE_ANCHOR_DIR"]),
+-        sink_seed_path=Path(env["GATE_SINK_SEED"]),
++        sink_seed_path=Path(env.get("GATE_SINK_SEED", "sink.seed")),
+     )
+     httpd = serve(gate, int(env["GATE_PORT"]))
+     print(

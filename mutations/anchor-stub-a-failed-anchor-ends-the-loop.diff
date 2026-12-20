@@ -1,0 +1,16 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..ec45641 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -122,10 +122,7 @@ class Gate:
+         if now - self._anchor_tried_at < ANCHOR_S:
+             return
+         self._anchor_tried_at = now
+-        try:
+-            self._log.anchor()
+-        except LogUnavailable as e:
+-            print(f"gate-stub: anchor failed: {e}", file=sys.stderr, flush=True)
++        self._log.anchor()
+ 
+ 
+ def _monotonic_s() -> float:

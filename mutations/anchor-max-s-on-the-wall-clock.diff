@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..fc24a2c 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -1033,7 +1033,7 @@ def _monotonic_ns() -> int:
+ 
+     Not the wall clock, and not the clock of a record's `mono`. Means nothing across boots.
+     """
+-    return time.monotonic_ns()
++    return time.time_ns()
+ 
+ 
+ def _ts_now() -> str:

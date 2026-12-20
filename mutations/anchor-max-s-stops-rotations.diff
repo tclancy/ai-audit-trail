@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..30755db 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -346,6 +346,7 @@ class Log:
+         know whether its `kid` was used in this log before: a keyring gives a `kid` one
+         window, so a log rotated back to an earlier `kid` cannot be verified.
+         """
++        self._require_anchored_lately()
+         return self._append("rotation", self._rotation_fields(), next_signer=new_signer)
+ 
+     def _write_boot(self) -> None:

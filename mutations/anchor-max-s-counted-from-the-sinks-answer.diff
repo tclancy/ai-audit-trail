@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..affc14d 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -319,7 +319,7 @@ class Log:
+         if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
+             raise LogUnavailable("the sink's receipt does not name the head submitted")
+         written = self._append("anchor", self._anchor_fields(head_hash, receipt))
+-        self._anchored_at = asked_at
++        self._anchored_at = _monotonic_ns()
+         return written
+ 
+     def _require_anchored_lately(self) -> None:

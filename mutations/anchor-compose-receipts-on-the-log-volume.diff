@@ -1,0 +1,13 @@
+diff --git a/deploy/compose.yml b/deploy/compose.yml
+index 6239941..bbda250 100644
+--- a/deploy/compose.yml
++++ b/deploy/compose.yml
+@@ -24,7 +24,7 @@ services:
+       GATE_LOG_DIR: /log
+       GATE_KEYRING: /keyring/keyring.json
+       GATE_SEED: /seed/gate.seed
+-      GATE_ANCHOR_DIR: /anchors
++      GATE_ANCHOR_DIR: /log/anchors
+       GATE_SINK_SEED: /seed/sink.seed
+       GATE_LOG_ID: skeleton
+       GATE_ORACLE: /app/deploy/oracle.json

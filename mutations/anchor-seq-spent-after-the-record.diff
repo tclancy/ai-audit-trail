@@ -1,19 +1,18 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index b69f5d7..d1a6633 100644
+index 7974b93..d505e47 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -306,11 +306,12 @@ class Log:
+@@ -313,12 +313,12 @@ class Log:
              self.heartbeat()
          head, head_hash, signer = self._head_seen()
          submission = self._submission_for(signer, head, head_hash)
 -        self._submitted_seq = head.seq
+         asked_at = _monotonic_ns()
          receipt = _receipt_from(self._sink, submission)
          if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
              raise LogUnavailable("the sink's receipt does not name the head submitted")
--        return self._append("anchor", self._anchor_fields(head_hash, receipt))
-+        written = self._append("anchor", self._anchor_fields(head_hash, receipt))
+         written = self._append("anchor", self._anchor_fields(head_hash, receipt))
 +        self._submitted_seq = head.seq
-+        return written
+         self._anchored_at = asked_at
+         return written
  
-     def rotate_key(self, new_signer: Signer) -> Receipt:
-         """Append one rotation record signed by the current key, then sign with `new_signer`.

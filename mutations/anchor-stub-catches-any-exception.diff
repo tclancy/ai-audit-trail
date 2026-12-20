@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..3c397f0 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -124,7 +124,7 @@ class Gate:
+         self._anchor_tried_at = now
+         try:
+             self._log.anchor()
+-        except LogUnavailable as e:
++        except Exception as e:  # noqa: BLE001
+             print(f"gate-stub: anchor failed: {e}", file=sys.stderr, flush=True)
+ 
+ 

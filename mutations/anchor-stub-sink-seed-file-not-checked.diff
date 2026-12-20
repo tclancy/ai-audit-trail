@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..d558a02 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -369,7 +369,7 @@ def _sink_seed(path: Path) -> bytes:
+     name. Does not check `AUDITTRAIL_DEV`; `open_gate` has by then. Does not accept a seed file that
+     `_stored_seed` refuses, and keeps no other copy.
+     """
+-    stored = _stored_seed(path)
++    stored = path.read_bytes() if path.exists() else None
+     if stored is not None:
+         return stored
+     seed = os.urandom(SEED_BYTES)
