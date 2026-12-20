@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..9316391 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -228,7 +228,7 @@ class Log:
+         if not isinstance(anchor, AnchorSink):
+             raise TypeError("anchor: not an AnchorSink")
+         self._sink = anchor
+-        self._anchored_at = _monotonic_ns()
++        self._anchored_at = 0
+         self._anchor_lock = threading.Lock()
+         self._submitted_seq: int | None = None
+         self._anchoring_thread: int | None = None

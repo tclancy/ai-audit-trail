@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..f4f4a22 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -272,6 +272,7 @@ class Log:
+         request-serving loop calls it. Does not read earlier records to make the count, so
+         decisions written before this boot are never in it.
+         """
++        self._require_anchored_lately()
+         return self._append("heartbeat", self._heartbeat_fields())
+ 
+     def anchor(self) -> Receipt:

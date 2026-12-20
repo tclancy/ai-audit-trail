@@ -1,10 +1,10 @@
 diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
-index 48f2dc5..b45a3f4 100644
+index 1040848..775400f 100644
 --- a/apps/gate-stub/src/gate_stub/__init__.py
 +++ b/apps/gate-stub/src/gate_stub/__init__.py
-@@ -360,7 +360,7 @@ def open_gate(
-     Reads `reasons_path` once, before anything is written: a gate with no readable reasons
-     file does not boot.
+@@ -414,7 +414,7 @@ def open_gate(
+     with the seed at `sink_seed_path`, drawn and stored there if no file is. Nothing is
+     sent to the sink here, and `anchor_dir` is not made or looked at until the first anchor.
      """
 -    has_log = _holds_a_log(Path(directory), log_id)
 +    has_log = any(Path(directory).glob(f"{log_id}.*.jsonl"))

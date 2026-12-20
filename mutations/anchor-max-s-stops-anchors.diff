@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..cbd24c3 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -309,6 +309,7 @@ class Log:
+         of `record()` is set only when the anchor record is on disk, and to the time read
+         before the sink was asked, so a slow sink buys no time.
+         """
++        self._require_anchored_lately()
+         if self._head_seen()[0].seq == self._submitted_seq:
+             self.heartbeat()
+         head, head_hash, signer = self._head_seen()

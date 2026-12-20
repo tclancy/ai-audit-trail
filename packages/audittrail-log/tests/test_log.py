@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from audittrail.anchor import AnchorReceipt
 from audittrail.log import BOOT_CONFIG_TEMPLATE, DecisionFields, Log, LogUnavailable, Receipt
 from audittrail.reasons import Reasons
 from audittrail.record import STRING_RULES, ZERO_HASH, Record, SchemaError, canonical_bytes
@@ -37,6 +38,14 @@ KEYRING = SPEC / "vectors" / "keyring.json"
 GATE = "spiffe://test.local/gate"
 TEMPLATE = "sha256:" + hashlib.sha256(b"test-template-v1").hexdigest()
 POLICY = "sha256:" + hashlib.sha256(b"test-policy-v1").hexdigest()
+
+
+class UnaskedSink:
+    """A sink for tests that never anchor: asking it fails the test."""
+
+    def append(self, submission: bytes) -> AnchorReceipt:
+        """Fail: nothing in these tests anchors."""
+        raise AssertionError("a test that does not anchor asked the sink")
 
 
 def seed(kid: str) -> bytes:
@@ -93,6 +102,7 @@ def open_log(log_dir: Path, signer: SoftwareSigner, keyring: Path = KEYRING) -> 
         signer,
         reasons=Reasons.load(REASONS),
         keyring_path=keyring,
+        anchor=UnaskedSink(),
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -449,6 +459,7 @@ def test_the_reasons_are_asked_for_before_anything_else_can_fail(
             signer,
             reasons=Reasons.from_bytes(reasons_file(1, codes)),
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor="not an actor",
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -494,6 +505,7 @@ def log_with(tmp_path: Path, signer: object, file: bytes) -> Log:
         signer,  # type: ignore[arg-type]
         reasons=Reasons.from_bytes(file),
         keyring_path=KEYRING,
+        anchor=UnaskedSink(),
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -541,6 +553,7 @@ def test_log_init_refuses_reasons_of_the_wrong_type(tmp_path: Path, signer: Soft
             signer,
             reasons=REASONS,  # type: ignore[arg-type]
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -590,6 +603,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             signer,
             reasons=Reasons.load(REASONS),
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor="not a spiffe id",
             template_hash=TEMPLATE,
             model_id="m",
@@ -602,6 +616,7 @@ def test_log_init_validates_its_own_identity_values(tmp_path: Path, signer: Soft
             signer,
             reasons=Reasons.load(REASONS),
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="m",
@@ -653,6 +668,7 @@ def test_a_failing_signer_is_log_unavailable_at_genesis_and_at_record(
             FailingSigner(),
             reasons=Reasons.load(REASONS),
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -926,6 +942,7 @@ def test_a_misbehaving_signer_is_log_unavailable_at_genesis(
             make_signer(),
             reasons=Reasons.load(REASONS),
             keyring_path=KEYRING,
+            anchor=UnaskedSink(),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",
@@ -1221,6 +1238,7 @@ def open_log_with(log_dir: Path, signer: SoftwareSigner, **cadence: object) -> L
         signer,
         reasons=Reasons.load(REASONS),
         keyring_path=KEYRING,
+        anchor=UnaskedSink(),
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -3524,6 +3542,7 @@ def open_as_mine(log_dir: Path, signer: SoftwareSigner, keyring: Path) -> Log:
         signer,
         reasons=Reasons.load(REASONS),
         keyring_path=keyring,
+        anchor=UnaskedSink(),
         actor=GATE,
         template_hash=TEMPLATE,
         model_id="test-model-1",
@@ -3649,6 +3668,7 @@ def test_the_reasons_are_asked_before_the_keyring_is_read(
             signer,
             reasons=Reasons.from_bytes(reasons_file(1, codes)),
             keyring_path=tmp_path / "missing.json",
+            anchor=UnaskedSink(),
             actor=GATE,
             template_hash=TEMPLATE,
             model_id="test-model-1",

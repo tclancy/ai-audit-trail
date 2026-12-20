@@ -1,0 +1,13 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..7cf3490 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -119,8 +119,6 @@ class Gate:
+         not catch anything but `LogUnavailable`.
+         """
+         now = _monotonic_s()
+-        if now - self._anchor_tried_at < ANCHOR_S:
+-            return
+         self._anchor_tried_at = now
+         try:
+             self._log.anchor()

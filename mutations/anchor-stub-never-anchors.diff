@@ -1,0 +1,12 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..25722c6 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -457,7 +457,6 @@ class _Server(ThreadingHTTPServer):
+         Does not call the base class: its `service_actions` does nothing.
+         """
+         self.gate.heartbeat_if_due()
+-        self.gate.anchor_if_due()
+ 
+ 
+ class _Handler(BaseHTTPRequestHandler):

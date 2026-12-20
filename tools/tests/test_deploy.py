@@ -90,9 +90,27 @@ def test_only_the_gate_mounts_the_seed_volume() -> None:
     """In `compose.yml` the gate mounts `seed` at `/seed`, read-write, and no other service
     names the volume. Whoever can read it can sign as the gate."""
     by_service = {name: mounts(lines) for name, lines in services(BASE).items()}
-    assert by_service["gate-stub"] == ["log:/log", "keyring:/keyring", "seed:/seed"]
+    assert by_service["gate-stub"] == [
+        "log:/log",
+        "keyring:/keyring",
+        "seed:/seed",
+        "anchors:/anchors",
+    ]
     holders = [name for name, held in by_service.items() if any("seed" in m for m in held)]
     assert holders == ["gate-stub"]
+
+
+def test_the_gate_anchors_to_a_volume_of_its_own_and_keeps_the_sink_seed_with_its_seed() -> None:
+    """The receipts are on the `anchors` volume, which is not the log's, and only the gate
+    mounts it so far (the verifier reads it from check 8 on). The sink's seed is on the
+    seed volume. No scene names either."""
+    gate = services(BASE)["gate-stub"]
+    assert "GATE_ANCHOR_DIR: /anchors" in gate
+    assert "GATE_SINK_SEED: /seed/sink.seed" in gate
+    by_service = {name: mounts(lines) for name, lines in services(BASE).items()}
+    holders = [name for name, held in by_service.items() if any("anchors" in m for m in held)]
+    assert holders == ["gate-stub"]
+    assert "anchors" not in SCENES.lower()
 
 
 def test_no_scene_mounts_the_seed_volume() -> None:
@@ -128,10 +146,15 @@ def seed_lines(text: str) -> list[str]:
     return [line for line in lines if "seed" in line.lower()]
 
 
-def test_the_seed_is_named_on_three_lines_and_no_others() -> None:
-    """The gate's variable, the gate's mount and the volume's declaration. A mount spelled
-    any other way (quoted, inline, long form, a volume renamed onto it) is a fourth line."""
-    assert seed_lines(BASE) == ["GATE_SEED: /seed/gate.seed", "- seed:/seed", "seed: {}"]
+def test_the_seed_is_named_on_four_lines_and_no_others() -> None:
+    """The gate's two variables, the gate's mount and the volume's declaration. A mount
+    spelled any other way (quoted, inline, long form, a volume renamed onto it) is a fifth."""
+    assert seed_lines(BASE) == [
+        "GATE_SEED: /seed/gate.seed",
+        "GATE_SINK_SEED: /seed/sink.seed",
+        "- seed:/seed",
+        "seed: {}",
+    ]
     assert seed_lines(SCENES) == []
 
 
@@ -139,7 +162,7 @@ def test_the_volumes_are_the_ones_declared_plainly() -> None:
     """Each top-level volume is `name: {}`: none is given another volume's name, and no
     file pulls in another with `include` or `extends`."""
     assert re.findall(r"^volumes:\n((?:  [^\n]*\n)+)", BASE, re.MULTILINE) == [
-        "  log: {}\n  keyring: {}\n  seed: {}\n"
+        "  log: {}\n  keyring: {}\n  seed: {}\n  anchors: {}\n"
     ]
     assert re.findall(r"^volumes:\n((?:  [^\n]*\n)+)", SCENES, re.MULTILINE) == ["  oracle: {}\n"]
     for text in (BASE, SCENES):

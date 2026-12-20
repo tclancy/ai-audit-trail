@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import copy
 import dataclasses
+import fcntl
 import hashlib
 import json
 import os
@@ -35,7 +36,7 @@ from audittrail.anchor import (
 )
 from audittrail.log import DecisionFields, Log, LogUnavailable
 from audittrail.reasons import Reasons
-from audittrail.record import ZERO_HASH, Record, canonical_bytes
+from audittrail.record import ZERO_HASH, Record, SchemaError, canonical_bytes
 from audittrail.signing import (
     DOMAIN_ANCHOR,
     DOMAIN_ANCHOR_RECEIPT,
@@ -139,7 +140,7 @@ def sink(tmp_path: Path, sink_signer: SoftwareSigner) -> FileAnchorSink:
     return FileAnchorSink(tmp_path / "anchors", sink_signer)
 
 
-def open_log(log_dir: Path, signer: SoftwareSigner, sink: AnchorSink | None) -> Log:
+def open_log(log_dir: Path, signer: SoftwareSigner, sink: AnchorSink) -> Log:
     """A Log on `log_dir`, made if it is not there, with the vectors' identity values."""
     log_dir.mkdir(exist_ok=True)
     return Log(
@@ -361,16 +362,24 @@ def test_anchors_in_a_row_each_submit_a_new_head_and_write_no_heartbeat(
     assert types_of(tmp_path / "log") == ["boot", "anchor", "anchor", "anchor"]
 
 
-def test_a_log_opened_without_a_sink_refuses_to_anchor_and_writes_nothing(
-    tmp_path: Path, signer: SoftwareSigner
-) -> None:
-    """No sink is not a reason to write an anchor record that names no receipt."""
-    log = open_log(tmp_path / "log", signer, None)
-    before = lines_of(tmp_path / "log")
-    with pytest.raises(LogUnavailable, match="without an anchor sink"):
-        log.anchor()
-    assert lines_of(tmp_path / "log") == before
-    assert log.record(approve()).entry.seq == 1
+def test_a_log_is_not_opened_without_a_sink(tmp_path: Path, signer: SoftwareSigner) -> None:
+    """The sink is not optional: leaving it out, or passing `None`, opens nothing."""
+    (tmp_path / "log").mkdir()
+    with pytest.raises(TypeError, match="anchor: not an AnchorSink"):
+        open_log(tmp_path / "log", signer, None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="anchor"):
+        Log(  # type: ignore[call-arg]
+            tmp_path / "log",
+            "test",
+            signer,
+            reasons=Reasons.load(REASONS),
+            keyring_path=KEYRING,
+            actor=GATE,
+            template_hash=TEMPLATE,
+            model_id="test-model-1",
+            policy_hash=POLICY,
+        )
+    assert list((tmp_path / "log").iterdir()) == []
 
 
 @pytest.mark.parametrize("step", ["fail", "store-then-fail"])
@@ -1219,3 +1228,304 @@ def test_anything_already_at_the_key_is_refused_and_left_alone(
         sink.append(vector_submission())
     assert not (tmp_path / "nowhere").exists()
     assert key.is_symlink() or key.is_dir() or key.read_bytes() == b""
+
+
+# --- the anchor_max_s limit on record() (SPEC §4, §12.1; issue #53) ------------
+
+
+SECOND_NS = 1_000_000_000
+LIMIT_S = 900
+"""The default `anchor_max_s`, which `open_log` leaves alone."""
+
+
+class Clock:
+    """The monotonic clock `Log` measures `anchor_max_s` on, under a test's control."""
+
+    def __init__(self) -> None:
+        """Start at an arbitrary reading; only differences mean anything."""
+        self.ns = 5_000 * SECOND_NS
+
+    def __call__(self) -> int:
+        """What the clock reads now."""
+        return self.ns
+
+    def pass_s(self, seconds: int) -> None:
+        """Let `seconds` go by."""
+        self.ns += seconds * SECOND_NS
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Replace the limit's clock. Does not touch the wall clock or a record's `mono`."""
+    held = Clock()
+    monkeypatch.setattr(log_module, "_monotonic_ns", held)
+    return held
+
+
+def test_the_clock_the_tests_replace_is_the_monotonic_one() -> None:
+    """`_monotonic_ns` reads `time.monotonic_ns`, not the wall clock."""
+    before = time.monotonic_ns()
+    assert before <= log_module._monotonic_ns() <= time.monotonic_ns()
+
+
+def test_record_works_at_the_limit_and_raises_one_second_past_it(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """More than `anchor_max_s` since the opening: no decision, and no line written."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S)
+    assert log.record(approve()).entry.seq == 1
+    clock.ns += 1
+    before = lines_of(tmp_path / "log")
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    clock.pass_s(1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    assert lines_of(tmp_path / "log") == before
+
+
+def test_time_spent_waiting_for_the_log_lock_counts(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    sink: FileAnchorSink,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `record()` called inside the limit that gets the file lock past it writes nothing."""
+    log = open_log(tmp_path / "log", signer, sink)
+    real = fcntl.flock
+
+    def slow_flock(fd: int, operation: int) -> None:
+        """Take the lock as `fcntl.flock` does, 901 s after being asked."""
+        clock.pass_s(LIMIT_S + 1)
+        real(fd, operation)
+
+    before = lines_of(tmp_path / "log")
+    with monkeypatch.context() as held:
+        held.setattr(fcntl, "flock", slow_flock)
+        with pytest.raises(LogUnavailable, match="anchor_max_s"):
+            log.record(approve())
+    assert lines_of(tmp_path / "log") == before
+    log.heartbeat()
+
+
+def test_an_anchor_whose_sink_took_longer_than_the_limit_lets_nothing_through(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """The anchor record is written and `record()` still raises: the sink was asked too long ago."""
+
+    def slow(line: bytes) -> AnchorReceipt:
+        """Answer with the real receipt, 901 s after being asked."""
+        clock.pass_s(LIMIT_S + 1)
+        return AnchorReceipt(line)
+
+    log = open_log(tmp_path / "log", signer, Scripted(sink, slow))
+    assert log.anchor().entry.type == "anchor"
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    log.anchor()
+    log.record(approve())
+
+
+def test_the_limit_is_the_one_the_log_was_opened_with(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """`anchor_max_s=7` stops `record()` after 7 s, not after the default."""
+    (tmp_path / "log").mkdir()
+    log = Log(
+        tmp_path / "log",
+        "test",
+        signer,
+        reasons=Reasons.load(REASONS),
+        keyring_path=KEYRING,
+        anchor=sink,
+        actor=GATE,
+        template_hash=TEMPLATE,
+        model_id="test-model-1",
+        policy_hash=POLICY,
+        anchor_max_s=7,
+    )
+    clock.pass_s(7)
+    log.record(approve())
+    clock.pass_s(1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+
+
+def test_an_anchor_lets_record_write_again_and_starts_the_clock_again(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """After a good `anchor()` the limit is measured from that anchor."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    log.anchor()
+    clock.pass_s(LIMIT_S)
+    log.record(approve())
+    clock.pass_s(1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    assert types_of(tmp_path / "log") == ["boot", "anchor", "decision"]
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ("fail", "raised ConnectionError"),
+        ("store-then-fail", "raised TimeoutError"),
+        ("wrong", "does not name the head submitted"),
+    ],
+)
+def test_an_anchor_that_fails_does_not_start_the_clock_again(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    sink: FileAnchorSink,
+    clock: Clock,
+    step: str,
+    message: str,
+) -> None:
+    """A sink that raised, or answered for another head, is not an anchor."""
+    wrong = AnchorReceipt(vector_receipt())
+    seen = Scripted(sink, (lambda line: wrong) if step == "wrong" else step)
+    log = open_log(tmp_path / "log", signer, seen)
+    log.record(approve())
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match=message):
+        log.anchor()
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    log.anchor()
+    assert log.record(approve()).entry.type == "decision"
+
+
+def test_an_anchor_record_that_cannot_be_written_does_not_start_the_clock_again(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    sink: FileAnchorSink,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sink kept a receipt, but with no anchor record on disk the limit stands."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    real = Log._append
+
+    def refuse_anchor(self: Log, record_type: str, *args: Any, **kwargs: Any) -> Any:
+        """Refuse the anchor record; write every other record as `Log` does."""
+        if record_type == "anchor":
+            raise LogUnavailable("no room")
+        return real(self, record_type, *args, **kwargs)
+
+    monkeypatch.setattr(Log, "_append", refuse_anchor)
+    with pytest.raises(LogUnavailable, match="no room"):
+        log.anchor()
+    monkeypatch.setattr(Log, "_append", real)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+
+
+def test_a_slow_sink_buys_no_time(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """The limit runs from when the sink was asked, not from when it answered."""
+
+    def slow(line: bytes) -> AnchorReceipt:
+        """Answer with the real receipt, 600 s after being asked."""
+        clock.pass_s(600)
+        return AnchorReceipt(line)
+
+    log = open_log(tmp_path / "log", signer, Scripted(sink, slow))
+    log.anchor()
+    clock.pass_s(300)
+    log.record(approve())
+    clock.pass_s(1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+
+
+def test_the_clock_starts_at_the_boot_whatever_anchors_are_on_disk(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """A log reopened long after its last anchor writes decisions at once, for `anchor_max_s`."""
+    first = open_log(tmp_path / "log", signer, sink)
+    first.anchor()
+    clock.pass_s(10 * LIMIT_S)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        first.record(approve())
+    second = open_log(tmp_path / "log", signer, sink)
+    second.record(approve())
+    clock.pass_s(LIMIT_S)
+    second.record(approve())
+    clock.pass_s(1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        second.record(approve())
+
+
+def test_a_log_with_no_anchor_on_disk_is_also_measured_from_its_boot(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """Reopening is not an anchor: each boot gets `anchor_max_s` and no more."""
+    open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    again = open_log(tmp_path / "log", signer, sink)
+    again.record(approve())
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        again.record(approve())
+
+
+def test_the_wall_clock_does_not_move_the_limit(
+    tmp_path: Path,
+    signer: SoftwareSigner,
+    sink: FileAnchorSink,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wall clock a day ahead stops nothing; the monotonic clock does."""
+    log = open_log(tmp_path / "log", signer, sink)
+    ahead = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    monkeypatch.setattr(log_module, "_ts_now", lambda: ahead)
+    assert log.record(approve()).entry.ts == ahead
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+
+
+def test_heartbeat_anchor_and_rotation_records_are_written_past_the_limit(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """Only `record()` stops. The others are what a gate needs to get going again."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    log.heartbeat()
+    log.rotate_key(SoftwareSigner("gate-test-2", seed("gate-test-2")))
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    log.anchor()
+    assert types_of(tmp_path / "log") == ["boot", "heartbeat", "rotation", "anchor"]
+
+
+def test_a_boot_record_is_written_past_the_limit_of_the_log_before_it(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """A `Log` that stopped does not stop the next one from opening."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        log.record(approve())
+    open_log(tmp_path / "log", signer, sink)
+    assert types_of(tmp_path / "log") == ["boot", "boot"]
+
+
+def test_a_refused_record_is_still_checked_for_its_type_first(
+    tmp_path: Path, signer: SoftwareSigner, sink: FileAnchorSink, clock: Clock
+) -> None:
+    """Something that is not a `DecisionFields` is a `SchemaError` on either side of the limit."""
+    log = open_log(tmp_path / "log", signer, sink)
+    clock.pass_s(LIMIT_S + 1)
+    with pytest.raises(SchemaError):
+        log.record({"decision": "approve"})  # type: ignore[arg-type]

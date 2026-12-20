@@ -1,0 +1,12 @@
+diff --git a/apps/gate-stub/src/gate_stub/__init__.py b/apps/gate-stub/src/gate_stub/__init__.py
+index 1040848..6fa1085 100644
+--- a/apps/gate-stub/src/gate_stub/__init__.py
++++ b/apps/gate-stub/src/gate_stub/__init__.py
+@@ -373,7 +373,6 @@ def _sink_seed(path: Path) -> bytes:
+     if stored is not None:
+         return stored
+     seed = os.urandom(SEED_BYTES)
+-    _store_seed(path, seed)
+     return seed
+ 
+ 

@@ -1,10 +1,10 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index 96142ca..023c8a5 100644
+index 7974b93..7f4bb38 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -193,8 +193,6 @@ class Log:
-         this writer last wrote and a `reason` the reasons file does not list at `REASON_V`
-         (issue #29). Does not retry and does not return anything partial.
+@@ -258,8 +258,6 @@ class Log:
+         not. An `anchor()` whose sink was asked less than `anchor_max_s` ago is what lets it
+         write again. Does not retry and does not return anything partial.
          """
 -        if type(fields) is not DecisionFields:
 -            raise SchemaError("fields: not a DecisionFields")

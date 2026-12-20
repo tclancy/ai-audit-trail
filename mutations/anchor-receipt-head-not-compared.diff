@@ -1,13 +1,13 @@
 diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
-index b69f5d7..a4ba150 100644
+index 306dc41..623c709 100644
 --- a/packages/audittrail-log/src/audittrail/log.py
 +++ b/packages/audittrail-log/src/audittrail/log.py
-@@ -308,7 +308,7 @@ class Log:
-         submission = self._submission_for(signer, head, head_hash)
+@@ -315,7 +315,7 @@ class Log:
          self._submitted_seq = head.seq
+         asked_at = _monotonic_ns()
          receipt = _receipt_from(self._sink, submission)
 -        if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
 +        if (receipt.log_id, receipt.seq) != (self._log_id, head.seq):
              raise LogUnavailable("the sink's receipt does not name the head submitted")
-         return self._append("anchor", self._anchor_fields(head_hash, receipt))
- 
+         written = self._append("anchor", self._anchor_fields(head_hash, receipt))
+         self._anchored_at = asked_at

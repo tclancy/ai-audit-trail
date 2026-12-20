@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index 7974b93..99b9227 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -330,7 +330,7 @@ class Log:
+         clock. Asked for decision records only: boot, heartbeat, anchor and rotation records
+         are written past the limit, since a gate needs them to get going again (issue #53).
+         """
+-        if _monotonic_ns() - self._anchored_at > self._anchor_max_s * 1_000_000_000:
++        if _monotonic_ns() - self._anchored_at > 900 * 1_000_000_000:
+             raise LogUnavailable("more than anchor_max_s has passed since the last anchor")
+ 
+     def rotate_key(self, new_signer: Signer) -> Receipt:

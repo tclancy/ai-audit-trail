@@ -6,6 +6,7 @@ under `AUDITTRAIL_DEV=1`. Nothing here reads the published test seed.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
 import os
@@ -17,17 +18,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import audittrail.log as log_module
 import gate_stub
 import pytest
 from audittrail.keyring import Keyring
 from audittrail.log import LogUnavailable
 from audittrail.reasons import ReasonsError
-from audittrail.record import ZERO_HASH, Record, canonical_bytes
+from audittrail.record import ZERO_HASH, Record, canonical_bytes, parse_object
+from audittrail.signing import DOMAIN_ANCHOR_RECEIPT
 from audittrail_verify.bootconfig import load_boot_config
 from audittrail_verify.checks import verify
 from audittrail_verify.keyring import load_keyring
 from audittrail_verify.reasons import load_reasons
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from gate_stub import (
+    ANCHOR_MAX_S,
+    ANCHOR_S,
     APP,
     HEARTBEAT_S,
     MAX_BODY_BYTES,
@@ -93,6 +100,8 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Gate:
         tmp_path / "oracle.json",
         REASONS,
         seed_path=tmp_path / "gate.seed",
+        anchor_dir=tmp_path / "anchors",
+        sink_seed_path=tmp_path / "sink.seed",
     )
 
 
@@ -225,6 +234,8 @@ def test_the_gate_cannot_open_outside_dev(tmp_path: Path, monkeypatch: pytest.Mo
             tmp_path / "oracle.json",
             REASONS,
             seed_path=tmp_path / "gate.seed",
+            anchor_dir=tmp_path / "anchors",
+            sink_seed_path=tmp_path / "sink.seed",
         )
 
 
@@ -305,13 +316,15 @@ def test_over_http_an_oversized_body_is_413_and_not_logged(
 def test_the_gate_writes_the_seed_the_keyring_and_nothing_else_beside_them(
     gate: Gate, tmp_path: Path
 ) -> None:
-    """Beside the oracle file the test put there, the directory holds the seed file, the
-    keyring and the log directory only, and the log directory holds the log only."""
+    """Beside the oracle file the test put there, the directory holds the two seed files,
+    the keyring and the log directory only, and the log directory holds the log only. The
+    anchor directory is not made before the first anchor."""
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "gate.seed",
         "keyring.json",
         "log",
         "oracle.json",
+        "sink.seed",
     ]
     assert sorted(p.name for p in (tmp_path / "log").iterdir()) == [
         "skeleton.0000000000000000.jsonl"
@@ -355,6 +368,8 @@ def test_a_gate_without_a_usable_reasons_file_does_not_boot(
             tmp_path / "oracle.json",
             reasons_path,
             seed_path=tmp_path / "gate.seed",
+            anchor_dir=tmp_path / "anchors",
+            sink_seed_path=tmp_path / "sink.seed",
         )
     assert type(caught.value) is error
     assert not list((tmp_path / "log").iterdir())
@@ -375,6 +390,8 @@ def test_a_log_directory_that_cannot_be_listed_leaves_no_seed_and_no_keyring(
             tmp_path / "oracle.json",
             REASONS,
             seed_path=tmp_path / "gate.seed",
+            anchor_dir=tmp_path / "anchors",
+            sink_seed_path=tmp_path / "sink.seed",
         )
     assert not (tmp_path / "keyring.json").exists()
     assert not (tmp_path / "gate.seed").exists()
@@ -400,6 +417,8 @@ def test_a_second_gate_that_cannot_list_the_log_directory_leaves_the_keyring_alo
                 tmp_path / "oracle.json",
                 REASONS,
                 seed_path=tmp_path / "gate.seed",
+                anchor_dir=tmp_path / "anchors",
+                sink_seed_path=tmp_path / "sink.seed",
             )
     finally:
         (tmp_path / "log").chmod(0o700)
@@ -423,6 +442,8 @@ def test_a_gate_whose_keyring_cannot_be_written_opens_no_log(
             tmp_path / "oracle.json",
             REASONS,
             seed_path=tmp_path / "gate.seed",
+            anchor_dir=tmp_path / "anchors",
+            sink_seed_path=tmp_path / "sink.seed",
         )
     assert not list((tmp_path / "log").iterdir())
 
@@ -558,6 +579,8 @@ def test_an_oracle_path_with_a_nul_byte_is_unavailable(
         Path("a\x00b"),
         REASONS,
         seed_path=tmp_path / "gate.seed",
+        anchor_dir=tmp_path / "anchors",
+        sink_seed_path=tmp_path / "sink.seed",
     )
     assert _decided(gate, cart("acct-1", 100)) == UNAVAILABLE
 
@@ -762,6 +785,220 @@ def test_a_refused_heartbeat_is_still_due(
     assert types_logged(tmp_path) == ["boot", "heartbeat"]
 
 
+# --- anchors: the serving loop, the file sink and its seed (SPEC §4, §12.1; issue #53) ---
+
+
+def receipts(tmp_path: Path) -> dict[str, dict[str, Any]]:
+    """Every receipt in the gate's anchor directory, parsed strictly, by path under it."""
+    root = tmp_path / "anchors"
+    return {
+        str(p.relative_to(root)): parse_object(p.read_bytes().removesuffix(b"\n"))
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def public_key_of(seed_path: Path) -> Ed25519PublicKey:
+    """The public key of the seed the stub stored at `seed_path`. Draws nothing."""
+    return Ed25519PrivateKey.from_private_bytes(seed_path.read_bytes()).public_key()
+
+
+@pytest.fixture
+def log_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """The clock `Log` measures `anchor_max_s` on, under the test's control, in seconds.
+
+    A test asks for it before `gate`, so that the log boots with this clock at `BOOT_S`."""
+    held = Clock()
+    monkeypatch.setattr(log_module, "_monotonic_ns", lambda: int(held.s * 1_000_000_000))
+    return held
+
+
+def test_the_anchor_cadence_is_a_third_of_the_limit_and_the_limit_is_the_boot_records() -> None:
+    """After one failed attempt one more is due before the limit; the third is due at it.
+    `test_the_cadence_the_stub_keeps` pins the 900 the boot record names."""
+    assert (ANCHOR_S, ANCHOR_MAX_S) == (300, 900)
+
+
+def test_the_gate_anchors_when_the_cadence_has_passed_and_not_before(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """A millisecond short of `ANCHOR_S` after boot nothing is sent; at `ANCHOR_S` the head
+    is anchored once; the next is due `ANCHOR_S` after that one."""
+    clock.s = BOOT_S + ANCHOR_S - 0.001
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot"]
+    assert not (tmp_path / "anchors").exists()
+    clock.s = BOOT_S + ANCHOR_S
+    gate.anchor_if_due()
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot", "anchor"]
+    clock.s = BOOT_S + 2 * ANCHOR_S - 0.001
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot", "anchor"]
+    clock.s = BOOT_S + 2 * ANCHOR_S
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot", "anchor", "anchor"]
+
+
+def test_the_receipt_names_the_head_and_the_anchor_record_names_the_receipt(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """One receipt at `<log_id>/<seq>.json`, signed as `sink-dev-1`, for the boot record's
+    hash; the anchor record carries that hash and the hash of the receipt line."""
+    clock.s = BOOT_S + ANCHOR_S
+    gate.anchor_if_due()
+    [log] = sorted((tmp_path / "log").glob("*.jsonl"))
+    boot_line, anchor_line = log.read_bytes().splitlines()
+    [(name, receipt)] = receipts(tmp_path).items()
+    assert name == "skeleton/0000000000000000.json"
+    assert (receipt["sink"], receipt["seq"], receipt["log_id"]) == ("sink-dev-1", 0, "skeleton")
+    assert receipt["head"] == sha256(boot_line)
+    anchor = Record.from_line(anchor_line)
+    stored = (tmp_path / "anchors" / name).read_bytes().removesuffix(b"\n")
+    assert (anchor.cart_hash, anchor.oracle_ref) == (sha256(boot_line), sha256(stored))
+    signed = canonical_bytes({k: v for k, v in receipt.items() if k != "sig"})
+    sig = base64.b64decode(receipt["sig"].removeprefix("ed25519:"))
+    public_key_of(tmp_path / "sink.seed").verify(sig, DOMAIN_ANCHOR_RECEIPT + signed)
+    with pytest.raises(InvalidSignature):
+        public_key_of(tmp_path / "gate.seed").verify(sig, DOMAIN_ANCHOR_RECEIPT + signed)
+    assert verified([log], tmp_path)["first_failing_check"] is None
+
+
+def test_serve_forever_itself_anchors(gate: Gate, tmp_path: Path, clock: Clock) -> None:
+    """The real loop: with both cadences passed it writes the heartbeat, then the anchor."""
+    clock.s = BOOT_S + ANCHOR_S
+    httpd = serve(gate, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+    try:
+        conn.request("GET", "/health")
+        assert conn.getresponse().status == 200
+    finally:
+        conn.close()
+        httpd.shutdown()
+        httpd.server_close()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert types_logged(tmp_path) == ["boot", "heartbeat", "anchor"]
+
+
+def test_an_anchor_that_fails_is_reported_and_tried_again_only_a_cadence_later(
+    gate: Gate, tmp_path: Path, clock: Clock, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With the sink's directory unusable the gate goes on, says so on stderr, and does not
+    try on every pass; once the sink is back the next attempt due anchors."""
+    (tmp_path / "anchors").write_bytes(b"in the way")
+    clock.s = BOOT_S + ANCHOR_S
+    gate.anchor_if_due()
+    assert "gate-stub: anchor failed: the anchor sink raised AnchorError" in capfd.readouterr().err
+    (tmp_path / "anchors").unlink()
+    gate.anchor_if_due()
+    clock.s = BOOT_S + 2 * ANCHOR_S - 0.001
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot"]
+    assert capfd.readouterr().err == ""
+    clock.s = BOOT_S + 2 * ANCHOR_S
+    gate.anchor_if_due()
+    assert types_logged(tmp_path) == ["boot", "heartbeat", "anchor"]
+    assert sorted(receipts(tmp_path)) == ["skeleton/0000000000000001.json"]
+
+
+def test_only_a_log_refusal_is_caught_when_an_anchor_fails(
+    gate: Gate, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anything else out of `Log.anchor` leaves the loop, as a refused heartbeat does."""
+
+    def broken() -> None:
+        """Stand in for `Log.anchor` and fail with something that is not a refusal."""
+        raise RuntimeError("planted")
+
+    monkeypatch.setattr(gate._log, "anchor", broken)
+    clock.s = BOOT_S + ANCHOR_S
+    with pytest.raises(RuntimeError, match="planted"):
+        gate.anchor_if_due()
+
+
+def test_with_the_sink_down_past_the_limit_no_cart_is_decided_until_an_anchor_succeeds(
+    log_clock: Clock, gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """The M3 "done when", in one process: at the limit a cart is still decided; past it
+    the log refuses and writes no line (a 503 over HTTP, as any refusal is); after the sink
+    is back and the next attempt, carts are decided again."""
+    (tmp_path / "anchors").write_bytes(b"in the way")
+    for attempt in (1, 2, 3):
+        clock.s = log_clock.s = BOOT_S + attempt * ANCHOR_S
+        gate.anchor_if_due()
+    assert Record.from_line(gate.decide(cart("acct-1", 100))).decision == "approve"
+    clock.s = log_clock.s = BOOT_S + ANCHOR_MAX_S
+    assert Record.from_line(gate.decide(cart("acct-1", 100))).decision == "approve"
+    clock.s = log_clock.s = BOOT_S + ANCHOR_MAX_S + 1
+    before = log_lines(tmp_path)
+    with pytest.raises(LogUnavailable, match="anchor_max_s"):
+        gate.decide(cart("acct-1", 100))
+    assert log_lines(tmp_path) == before
+    (tmp_path / "anchors").unlink()
+    clock.s = log_clock.s = BOOT_S + 4 * ANCHOR_S
+    gate.anchor_if_due()
+    assert types_logged(tmp_path)[-1] == "anchor"
+    assert Record.from_line(gate.decide(cart("acct-1", 100))).decision == "approve"
+
+
+def test_the_sink_seed_is_drawn_once_kept_private_and_used_again_after_a_restart(
+    gate: Gate, tmp_path: Path, clock: Clock
+) -> None:
+    """32 bytes, mode 0600, not the gate's seed, and the same bytes after a second boot."""
+    path = tmp_path / "sink.seed"
+    seed = path.read_bytes()
+    assert len(seed) == 32
+    assert seed != (tmp_path / "gate.seed").read_bytes()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    reopened(tmp_path)
+    assert path.read_bytes() == seed
+
+
+def test_a_log_from_before_the_sink_gets_a_sink_seed_at_its_next_start(
+    gate: Gate, tmp_path: Path
+) -> None:
+    """A gate whose log exists and whose sink seed does not draws one and boots: no keyring
+    names the sink's key, so a new one breaks nothing."""
+    (tmp_path / "sink.seed").unlink()
+    reopened(tmp_path)
+    assert len((tmp_path / "sink.seed").read_bytes()) == 32
+    assert types_logged(tmp_path) == ["boot", "boot"]
+
+
+def test_a_sink_seed_file_that_is_not_private_opens_no_gate(gate: Gate, tmp_path: Path) -> None:
+    """The sink's seed is held to the gate seed's rules, and a refusal writes no boot record."""
+    (tmp_path / "sink.seed").chmod(0o644)
+    with pytest.raises(LogUnavailable, match="not a regular file private to its owner"):
+        reopened(tmp_path)
+    assert types_logged(tmp_path) == ["boot"]
+
+
+@pytest.mark.parametrize("name", ["GATE_ANCHOR_DIR", "GATE_SINK_SEED"])
+def test_main_without_a_place_for_the_sink_starts_no_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Neither has a default: a missing one is a `KeyError` and no log."""
+    set_main_env(tmp_path, monkeypatch)
+    monkeypatch.delenv(name)
+    with pytest.raises(KeyError, match=name):
+        gate_stub.main()
+    assert not list((tmp_path / "log").iterdir())
+
+
+def test_main_prints_neither_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`main` puts the sink's seed at `GATE_SINK_SEED` and prints it in no form."""
+    set_main_env(tmp_path, monkeypatch)
+    assert gate_stub.main() == 0
+    printed = capfd.readouterr()
+    for form in seed_forms((tmp_path / "sink.seed").read_bytes()):
+        assert form not in printed.out + printed.err
+
+
 # --- the dev seed, and a gate that boots onto its own log (TASKS.md "Fast restart") ----
 
 
@@ -774,6 +1011,8 @@ def reopened(tmp_path: Path, reasons: Path = REASONS) -> Gate:
         tmp_path / "oracle.json",
         reasons,
         seed_path=tmp_path / "gate.seed",
+        anchor_dir=tmp_path / "anchors",
+        sink_seed_path=tmp_path / "sink.seed",
     )
 
 
@@ -1042,6 +1281,8 @@ def test_a_seed_that_cannot_be_stored_starts_no_log(
             tmp_path / "oracle.json",
             REASONS,
             seed_path=tmp_path / "missing" / "gate.seed",
+            anchor_dir=tmp_path / "anchors",
+            sink_seed_path=tmp_path / "sink.seed",
         )
     assert sorted(p.name for p in tmp_path.iterdir()) == ["log"]
     assert not list((tmp_path / "log").iterdir())
@@ -1176,6 +1417,8 @@ MAIN_ENV = {
     "GATE_LOG_DIR": "log",
     "GATE_KEYRING": "keyring.json",
     "GATE_SEED": "gate.seed",
+    "GATE_ANCHOR_DIR": "anchors",
+    "GATE_SINK_SEED": "sink.seed",
     "GATE_LOG_ID": "skeleton",
     "GATE_ORACLE": "oracle.json",
     "GATE_PORT": "0",
