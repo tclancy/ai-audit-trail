@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..9eaa2d7 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -206,7 +206,6 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
+     whether an empty one is acceptable is the verifier's question (issue #42), not this one's.
+     """
+     fields = _parsed(line, RECEIPT_FIELDS, "receipt")
+-    _require_head_of_a_log(fields)
+     _require_rule("sink", "kid", fields["sink"])
+     _require_rule("sink_ts", "ts", fields["sink_ts"])
+     if type(fields["entry"]) is not str or _ENTRY.fullmatch(fields["entry"]) is None:

@@ -1,0 +1,17 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..08b81d1 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -141,9 +141,9 @@ class FileAnchorSink:
+         """
+         fields = parse_submission(submission)
+         name = f"{fields['seq']:016d}.json"
+-        receipt = AnchorReceipt(self._signed_receipt(fields, f"{fields['log_id']}/{name}"))
+-        _store_once(self._dir / fields["log_id"], name, receipt.line)
+-        return receipt
++        line = self._signed_receipt(fields, f"{fields['log_id']}/{name}")
++        _store_once(self._dir / fields["log_id"], name, line)
++        return AnchorReceipt(line)
+ 
+     def _signed_receipt(self, submission: dict[str, Any], entry: str) -> bytes:
+         """Return the canonical receipt for a parsed submission, signed by this sink.

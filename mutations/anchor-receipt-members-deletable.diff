@@ -1,0 +1,16 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..8f99202 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -85,9 +85,9 @@ class AnchorReceipt:
+         """Refuse every assignment; a receipt is what its line said when it was parsed."""
+         raise TypeError("AnchorReceipt cannot be changed")
+ 
+-    def __delattr__(self, name: str) -> NoReturn:
++    def __delattr__(self, name: str) -> None:
+         """Refuse every deletion, for the same reason."""
+-        raise TypeError("AnchorReceipt cannot be changed")
++        object.__delattr__(self, name)
+ 
+     def __init_subclass__(cls, **kwargs: object) -> NoReturn:
+         """Refuse every subclass, so none can skip the receipt rules."""

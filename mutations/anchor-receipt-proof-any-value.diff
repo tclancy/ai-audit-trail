@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..fe4493b 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -211,8 +211,6 @@ def _parsed_receipt(line: bytes) -> dict[str, Any]:
+     _require_rule("sink_ts", "ts", fields["sink_ts"])
+     if type(fields["entry"]) is not str or _ENTRY.fullmatch(fields["entry"]) is None:
+         raise AnchorError("entry: value does not match its rule")
+-    if fields["proof"] != "":
+-        raise AnchorError("proof: not empty")
+     if fields["sig"] != "":
+         _require_rule("sig", "sig", fields["sig"])
+     return fields

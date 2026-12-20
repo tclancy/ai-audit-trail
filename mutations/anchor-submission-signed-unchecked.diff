@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..bd39604 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -179,7 +179,6 @@ def signed_submission(signer: Signer, *, log_id: str, seq: int, head: str, ts: s
+     """
+     fields: dict[str, Any] = {"head": head, "log_id": log_id, "seq": seq, "ts": ts, "v": 1}
+     fields["kid"] = _kid_of(signer)
+-    _require_submission_values(fields)
+     try:
+         fields["sig"] = _signature_text(signer, DOMAIN_ANCHOR, fields)
+         return canonical_bytes(fields)

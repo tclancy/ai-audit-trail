@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..9e16d0e 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -304,7 +304,7 @@ def _store_once(directory: Path, name: str, line: bytes) -> None:
+         fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+     except FileExistsError as e:
+         raise AnchorError("something is already stored at this key") from e
+-    except (OSError, ValueError) as e:
++    except OSError as e:
+         raise AnchorError(f"cannot create the receipt file: {e}") from e
+     try:
+         try:

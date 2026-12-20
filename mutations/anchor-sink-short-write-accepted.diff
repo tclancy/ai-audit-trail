@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..ff85c1b 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -320,8 +320,6 @@ def _store_once(directory: Path, name: str, line: bytes) -> None:
+ def _write_all(fd: int, data: bytes) -> None:
+     """Write `data` in one call and fsync. A short write is an `OSError`. Does not retry."""
+     written = os.write(fd, data)
+-    if written != len(data):
+-        raise OSError(f"short write: {written} of {len(data)} bytes")
+     os.fsync(fd)
+ 
+ 

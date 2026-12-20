@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..dfcc6b6 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -181,7 +181,7 @@ def signed_submission(signer: Signer, *, log_id: str, seq: int, head: str, ts: s
+     fields["kid"] = _kid_of(signer)
+     _require_submission_values(fields)
+     try:
+-        fields["sig"] = _signature_text(signer, DOMAIN_ANCHOR, fields)
++        fields["sig"] = _signature_text(signer, DOMAIN_ANCHOR_RECEIPT, fields)
+         return canonical_bytes(fields)
+     except RecordError as e:
+         raise AnchorError(f"submission: {e}") from e

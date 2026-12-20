@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..87265dd 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -644,7 +644,7 @@ def _receipt_from(sink: AnchorSink, submission: bytes) -> AnchorReceipt:
+         raise LogUnavailable("the anchor sink did not return an AnchorReceipt")
+     try:
+         return AnchorReceipt(answer.line)
+-    except (AnchorError, AttributeError) as e:
++    except AnchorError as e:
+         raise LogUnavailable(f"the anchor sink's receipt is not one: {e}") from e
+ 
+ 

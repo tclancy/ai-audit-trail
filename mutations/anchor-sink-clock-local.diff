@@ -1,0 +1,11 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..0e02580 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -336,5 +336,5 @@ def _fsync_directory(directory: Path) -> None:
+ 
+ def _ts_now() -> str:
+     """Return the wall clock as SPEC §3.1 `ts`: UTC, millisecond precision, `Z`. Not monotone."""
+-    now = datetime.now(UTC)
++    now = datetime.now()  # noqa: DTZ005
+     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"

@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..f6d80ca 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -194,7 +194,6 @@ def parse_submission(line: bytes) -> dict[str, Any]:
+     value must match its rule. Does not verify `sig`, only its shape.
+     """
+     fields = _parsed(line, SUBMISSION_FIELDS, "submission")
+-    _require_submission_values(fields)
+     _require_rule("sig", "sig", fields["sig"])
+     return fields
+ 

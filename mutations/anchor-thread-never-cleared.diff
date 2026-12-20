@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..05a0abb 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -292,7 +292,7 @@ class Log:
+             try:
+                 return self._anchor_once()
+             finally:
+-                self._anchoring_thread = None
++                self._anchoring_thread = threading.get_ident()
+ 
+     def _anchor_once(self) -> Receipt:
+         """Do one `anchor()` call; the caller holds the anchor lock. See `anchor`.

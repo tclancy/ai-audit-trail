@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The append-only log writer: a boot at init, then decisions, heartbeats, rotations (SPEC §4).
+"""The append-only log writer: a boot at init, then decisions, heartbeats, anchors, rotations.
 
 Every write takes a file lock, reads the last complete line from disk, checks it is the head
 this writer last saw, builds and signs the next record, writes the whole line in one call and
@@ -15,8 +15,10 @@ the newest file must pass checks 1 to 5 of the `audittrail-verify` package under
 file given, and a torn fragment after them is cut off and counted in the boot record. The
 boot record itself must pass the same checks under that keyring before it is written, at
 genesis too.
+`anchor()` submits the head to the sink the log was opened with and writes an anchor record
+naming the receipt; it never submits one `seq` twice (SPEC §3.7, issue #53).
 Does not write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
-Not here yet: anchors (M3).
+Not here yet: the `anchor_max_s` limit on `record()` and any timing of anchors (M3).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from audittrail_verify.checks import verify_lines
 from audittrail_verify.keyring import Keyring as VerifierKeyring
 from audittrail_verify.keyring import load_keyring
 
+from audittrail.anchor import AnchorError, AnchorReceipt, AnchorSink, signed_submission
 from audittrail.keyring import Keyring, KeyringError
 from audittrail.reasons import Reasons
 from audittrail.record import (
@@ -166,6 +169,7 @@ class Log:
         *,
         reasons: Reasons,
         keyring_path: Path,
+        anchor: AnchorSink | None = None,
         actor: str,
         template_hash: str,
         model_id: str,
@@ -200,6 +204,8 @@ class Log:
         key the keyring does not list for that `seq` opens nothing. Does not verify
         anything before those lines, does not read any file but the newest, does not run
         checks 6, 7 or 9, and does not read the anchor sink; those are the verifier's.
+        `anchor` is the sink `anchor()` submits to. Nothing is sent to it here, and a `Log`
+        opened without one writes every other record and refuses `anchor()`.
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
@@ -217,6 +223,12 @@ class Log:
         self._template_hash = template_hash
         self._model_id = model_id
         self._policy_hash = policy_hash
+        if anchor is not None and not isinstance(anchor, AnchorSink):
+            raise TypeError("anchor: not an AnchorSink")
+        self._sink = anchor
+        self._anchor_lock = threading.Lock()
+        self._submitted_seq: int | None = None
+        self._anchoring_thread: int | None = None
         self._heartbeat_s = heartbeat_s
         self._anchor_every = anchor_every
         self._anchor_max_s = anchor_max_s
@@ -253,6 +265,52 @@ class Log:
         decisions written before this boot are never in it.
         """
         return self._append("heartbeat", self._heartbeat_fields())
+
+    def anchor(self) -> Receipt:
+        """Submit the head to the sink, then append an anchor record naming the sink's receipt.
+
+        The record carries the head hash submitted in `cart_hash` and the sha256 of the
+        receipt line in `oracle_ref` (SPEC §3.4). A `seq` is submitted at most once by this
+        `Log` (issue #53): when the head is still the one last submitted, because the sink
+        failed, answered wrongly, or the anchor record could not be written, a heartbeat is
+        written first and the new head is submitted. So each failed call after the first
+        costs one heartbeat record. Raises `LogUnavailable` on any failure, and also when the
+        log was opened without a sink. A receipt may then be in the sink with no anchor
+        record naming it. One call runs at a time; `record()` is not held up while the sink
+        is asked. A call made from inside the sink's own `append`, on the thread that is
+        already anchoring, is refused. The submission is signed by the key the log held when
+        the head was read; after a rotation record that is the new key. Has no timeout of
+        its own: a sink that never answers holds every later `anchor()` call, and bounding
+        the wait is the sink's job. Does not verify the receipt's signature, does not check
+        that the sink kept anything, does not decide when an anchor is due, and does not
+        retry.
+        """
+        if self._anchoring_thread == threading.get_ident():
+            raise LogUnavailable("anchor() was called from inside the sink it is asking")
+        with self._anchor_lock:
+            self._anchoring_thread = threading.get_ident()
+            try:
+                return self._anchor_once()
+            finally:
+                self._anchoring_thread = None
+
+    def _anchor_once(self) -> Receipt:
+        """Do one `anchor()` call; the caller holds the anchor lock. See `anchor`.
+
+        The `seq` is marked as submitted before the sink is asked and stays marked whatever
+        happens after, a `BaseException` out of the sink included.
+        """
+        if self._sink is None:
+            raise LogUnavailable("this log was opened without an anchor sink")
+        if self._head_seen()[0].seq == self._submitted_seq:
+            self.heartbeat()
+        head, head_hash, signer = self._head_seen()
+        submission = self._submission_for(signer, head, head_hash)
+        self._submitted_seq = head.seq
+        receipt = _receipt_from(self._sink, submission)
+        if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
+            raise LogUnavailable("the sink's receipt does not name the head submitted")
+        return self._append("anchor", self._anchor_fields(head_hash, receipt))
 
     def rotate_key(self, new_signer: Signer) -> Receipt:
         """Append one rotation record signed by the current key, then sign with `new_signer`.
@@ -338,6 +396,50 @@ class Log:
             "oracle_ref": ZERO_HASH,
             "decision": "reject",
             "reason": "R_HEARTBEAT",
+            "canary": "not_run",
+        }
+
+    def _head_seen(self) -> tuple[Record, str, Signer]:
+        """Return the record this writer last wrote or adopted, its hash, and the signer.
+
+        All three are read under the write lock, so the signer is the one that signs the
+        record after this head. Does not read the disk; `_append` does that before the
+        next write.
+        """
+        with self._lock:
+            if self._head is None:
+                raise LogUnavailable("the log has no head")
+            return self._head, self._head_hash, self._signer
+
+    def _submission_for(self, signer: Signer, head: Record, head_hash: str) -> bytes:
+        """Return the signed SPEC §3.7 submission for `head`; any failure is `LogUnavailable`.
+
+        Signed by `signer` at this moment's wall clock. Does not send it.
+        """
+        try:
+            return signed_submission(
+                signer, log_id=self._log_id, seq=head.seq, head=head_hash, ts=_ts_now()
+            )
+        except (AnchorError, SigningError) as e:
+            raise LogUnavailable(f"cannot build the anchor submission: {e}") from e
+
+    def _anchor_fields(self, head_hash: str, receipt: AnchorReceipt) -> dict[str, Any]:
+        """Return the SPEC §3.4 values of an anchor record for a head and its sink receipt.
+
+        Does not check that the receipt names the head; the caller has.
+        """
+        return {
+            "actor": self._actor,
+            "app": "gate",
+            "template_hash": self._template_hash,
+            "model_id": self._model_id,
+            "policy_hash": self._policy_hash,
+            "input_ref": ZERO_HASH,
+            "cart_hash": head_hash,
+            "oracle": "not_consulted",
+            "oracle_ref": _sha256_of(receipt.line),
+            "decision": "reject",
+            "reason": "R_ANCHOR",
             "canary": "not_run",
         }
 
@@ -522,6 +624,28 @@ class Log:
         signature = _signature_of(self._signer, canonical_bytes(fields))
         fields["sig"] = "ed25519:" + base64.b64encode(signature).decode("ascii")
         return Record(**fields).line()
+
+
+def _receipt_from(sink: AnchorSink, submission: bytes) -> AnchorReceipt:
+    """Ask the sink to store `submission` and return its receipt; any failure is `LogUnavailable`.
+
+    That is any `Exception` the sink raises and any answer that is not an `AnchorReceipt`.
+    The receipt returned is not the sink's object: it is parsed again here from that
+    object's line, so its `log_id`, `seq` and `head` are what the line says whatever was
+    done to the object. The sink may have stored the submission all the same. Does not
+    retry, does not compare the receipt with the submission, and does not catch a
+    `BaseException`.
+    """
+    try:
+        answer = sink.append(submission)
+    except Exception as e:  # noqa: BLE001 - re-raised as the typed error, never continued
+        raise LogUnavailable(f"the anchor sink raised {type(e).__name__}") from e
+    if type(answer) is not AnchorReceipt:
+        raise LogUnavailable("the anchor sink did not return an AnchorReceipt")
+    try:
+        return AnchorReceipt(answer.line)
+    except (AnchorError, AttributeError) as e:
+        raise LogUnavailable(f"the anchor sink's receipt is not one: {e}") from e
 
 
 def _load_boot_keyring(path: Path) -> VerifierKeyring:

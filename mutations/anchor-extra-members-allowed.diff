@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..36cfe7a 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -224,7 +224,7 @@ def _parsed(line: bytes, members: frozenset[str], what: str) -> dict[str, Any]:
+         fields = parse_object(line)
+     except RecordError as e:
+         raise AnchorError(f"{what}: {e}") from e
+-    if set(fields) != members:
++    if not members <= set(fields):
+         raise AnchorError(f"{what}: not the members SPEC §3.7 lists")
+     return fields
+ 

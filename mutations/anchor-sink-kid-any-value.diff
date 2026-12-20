@@ -1,0 +1,12 @@
+diff --git a/packages/audittrail-log/src/audittrail/anchor.py b/packages/audittrail-log/src/audittrail/anchor.py
+index 85e0cda..0acf5ab 100644
+--- a/packages/audittrail-log/src/audittrail/anchor.py
++++ b/packages/audittrail-log/src/audittrail/anchor.py
+@@ -153,7 +153,6 @@ class FileAnchorSink:
+         """
+         try:
+             sink = _kid_of(self._signer)
+-            _require_rule("sink", "kid", sink)
+             fields: dict[str, Any] = {
+                 "entry": entry,
+                 "head": submission["head"],

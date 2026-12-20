@@ -1,0 +1,16 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..6931884 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -636,10 +636,7 @@ def _receipt_from(sink: AnchorSink, submission: bytes) -> AnchorReceipt:
+     retry, does not compare the receipt with the submission, and does not catch a
+     `BaseException`.
+     """
+-    try:
+-        answer = sink.append(submission)
+-    except Exception as e:  # noqa: BLE001 - re-raised as the typed error, never continued
+-        raise LogUnavailable(f"the anchor sink raised {type(e).__name__}") from e
++    answer = sink.append(submission)
+     if type(answer) is not AnchorReceipt:
+         raise LogUnavailable("the anchor sink did not return an AnchorReceipt")
+     try:

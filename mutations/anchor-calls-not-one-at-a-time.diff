@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..a6273c5 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -287,7 +287,7 @@ class Log:
+         """
+         if self._anchoring_thread == threading.get_ident():
+             raise LogUnavailable("anchor() was called from inside the sink it is asking")
+-        with self._anchor_lock:
++        with threading.Lock():
+             self._anchoring_thread = threading.get_ident()
+             try:
+                 return self._anchor_once()

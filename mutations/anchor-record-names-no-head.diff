@@ -1,0 +1,13 @@
+diff --git a/packages/audittrail-log/src/audittrail/log.py b/packages/audittrail-log/src/audittrail/log.py
+index b69f5d7..6541693 100644
+--- a/packages/audittrail-log/src/audittrail/log.py
++++ b/packages/audittrail-log/src/audittrail/log.py
+@@ -435,7 +435,7 @@ class Log:
+             "model_id": self._model_id,
+             "policy_hash": self._policy_hash,
+             "input_ref": ZERO_HASH,
+-            "cart_hash": head_hash,
++            "cart_hash": ZERO_HASH,
+             "oracle": "not_consulted",
+             "oracle_ref": _sha256_of(receipt.line),
+             "decision": "reject",
