@@ -18,7 +18,8 @@ genesis too.
 `anchor()` submits the head to the sink the log was opened with and writes an anchor record
 naming the receipt; it never submits one `seq` twice (SPEC §3.7, issue #53).
 Does not write the keyring: its windows are an operator's to set after a rotation (SPEC §3.8).
-Not here yet: the `anchor_max_s` limit on `record()` and any timing of anchors (M3).
+`record()` stops once `anchor_max_s` has passed with no anchor (issue #53). Not here: any
+timing of anchors; the caller decides when `anchor()` runs.
 """
 
 from __future__ import annotations
@@ -169,7 +170,7 @@ class Log:
         *,
         reasons: Reasons,
         keyring_path: Path,
-        anchor: AnchorSink | None = None,
+        anchor: AnchorSink,
         actor: str,
         template_hash: str,
         model_id: str,
@@ -204,8 +205,9 @@ class Log:
         key the keyring does not list for that `seq` opens nothing. Does not verify
         anything before those lines, does not read any file but the newest, does not run
         checks 6, 7 or 9, and does not read the anchor sink; those are the verifier's.
-        `anchor` is the sink `anchor()` submits to. Nothing is sent to it here, and a `Log`
-        opened without one writes every other record and refuses `anchor()`.
+        `anchor` is the sink `anchor()` submits to. Nothing is sent to it here, and nothing
+        that is not an `AnchorSink` opens a log. The `anchor_max_s` clock of `record()`
+        starts here, at this boot, whatever anchor records the log already holds (issue #53).
         """
         if type(reasons) is not Reasons:
             raise TypeError("reasons: not a Reasons")
@@ -223,9 +225,10 @@ class Log:
         self._template_hash = template_hash
         self._model_id = model_id
         self._policy_hash = policy_hash
-        if anchor is not None and not isinstance(anchor, AnchorSink):
+        if not isinstance(anchor, AnchorSink):
             raise TypeError("anchor: not an AnchorSink")
         self._sink = anchor
+        self._anchored_at = _monotonic_ns()
         self._anchor_lock = threading.Lock()
         self._submitted_seq: int | None = None
         self._anchoring_thread: int | None = None
@@ -248,7 +251,12 @@ class Log:
 
         Raises `LogUnavailable` on any failure, including a head on disk that is not the one
         this writer last wrote and a `reason` the reasons file does not list at `REASON_V`
-        (issue #29). Does not retry and does not return anything partial.
+        (issue #29). Also raises once more than `anchor_max_s` seconds have passed since the
+        last anchor record this `Log` wrote, or since it was opened if it has written none
+        (SPEC §12.1, issue #53). That is asked once the log's lock is held, so time spent
+        waiting for the lock counts; the signing, the write and the fsync that follow do
+        not. An `anchor()` whose sink was asked less than `anchor_max_s` ago is what lets it
+        write again. Does not retry and does not return anything partial.
         """
         if type(fields) is not DecisionFields:
             raise SchemaError("fields: not a DecisionFields")
@@ -274,16 +282,15 @@ class Log:
         `Log` (issue #53): when the head is still the one last submitted, because the sink
         failed, answered wrongly, or the anchor record could not be written, a heartbeat is
         written first and the new head is submitted. So each failed call after the first
-        costs one heartbeat record. Raises `LogUnavailable` on any failure, and also when the
-        log was opened without a sink. A receipt may then be in the sink with no anchor
-        record naming it. One call runs at a time; `record()` is not held up while the sink
-        is asked. A call made from inside the sink's own `append`, on the thread that is
-        already anchoring, is refused. The submission is signed by the key the log held when
-        the head was read; after a rotation record that is the new key. Has no timeout of
-        its own: a sink that never answers holds every later `anchor()` call, and bounding
-        the wait is the sink's job. Does not verify the receipt's signature, does not check
-        that the sink kept anything, does not decide when an anchor is due, and does not
-        retry.
+        costs one heartbeat record. Raises `LogUnavailable` on any failure. A receipt may
+        then be in the sink with no anchor record naming it. One call runs at a time;
+        `record()` is not held up while the sink is asked. A call made from inside the
+        sink's own `append`, on the thread that is already anchoring, is refused. The
+        submission is signed by the key the log held when the head was read; after a
+        rotation record that is the new key. Has no timeout of its own: a sink that never
+        answers holds every later `anchor()` call, and bounding the wait is the sink's job.
+        Does not verify the receipt's signature, does not check that the sink kept anything,
+        does not decide when an anchor is due, and does not retry.
         """
         if self._anchoring_thread == threading.get_ident():
             raise LogUnavailable("anchor() was called from inside the sink it is asking")
@@ -298,19 +305,33 @@ class Log:
         """Do one `anchor()` call; the caller holds the anchor lock. See `anchor`.
 
         The `seq` is marked as submitted before the sink is asked and stays marked whatever
-        happens after, a `BaseException` out of the sink included.
+        happens after, a `BaseException` out of the sink included. The `anchor_max_s` clock
+        of `record()` is set only when the anchor record is on disk, and to the time read
+        before the sink was asked, so a slow sink buys no time.
         """
-        if self._sink is None:
-            raise LogUnavailable("this log was opened without an anchor sink")
         if self._head_seen()[0].seq == self._submitted_seq:
             self.heartbeat()
         head, head_hash, signer = self._head_seen()
         submission = self._submission_for(signer, head, head_hash)
         self._submitted_seq = head.seq
+        asked_at = _monotonic_ns()
         receipt = _receipt_from(self._sink, submission)
         if (receipt.log_id, receipt.seq, receipt.head) != (self._log_id, head.seq, head_hash):
             raise LogUnavailable("the sink's receipt does not name the head submitted")
-        return self._append("anchor", self._anchor_fields(head_hash, receipt))
+        written = self._append("anchor", self._anchor_fields(head_hash, receipt))
+        self._anchored_at = asked_at
+        return written
+
+    def _require_anchored_lately(self) -> None:
+        """Raise `LogUnavailable` if more than `anchor_max_s` has passed since the last anchor.
+
+        Measured on the monotonic clock from the last anchor record this `Log` wrote, or
+        from its opening. Does not read the log or the sink, and does not look at the wall
+        clock. Asked for decision records only: boot, heartbeat, anchor and rotation records
+        are written past the limit, since a gate needs them to get going again (issue #53).
+        """
+        if _monotonic_ns() - self._anchored_at > self._anchor_max_s * 1_000_000_000:
+            raise LogUnavailable("more than anchor_max_s has passed since the last anchor")
 
     def rotate_key(self, new_signer: Signer) -> Receipt:
         """Append one rotation record signed by the current key, then sign with `new_signer`.
@@ -485,6 +506,7 @@ class Log:
         is signed, has passed `_require_boot_verifies` and before it is written, so a boot
         refused up to there changes nothing. A failure of the cut's own fsync or of the
         write after it leaves the file without the fragment and without a boot record.
+        A decision is refused past `anchor_max_s`, asked once the file lock is held.
         """
         with self._lock:
             try:
@@ -493,6 +515,8 @@ class Log:
                 raise LogUnavailable(f"cannot open the log: {e}") from e
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)
+                if record_type == "decision":
+                    self._require_anchored_lately()
                 first_seq = self._require_newest_file()
                 torn = 0
                 if record_type == "boot":
@@ -1002,6 +1026,14 @@ def _write_line(fd: int, line: bytes) -> None:
 def _sha256_of(data: bytes) -> str:
     """Return `sha256:<hex>` of the bytes. Does not strip a newline; callers pass the line."""
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _monotonic_ns() -> int:
+    """Return the monotonic clock in nanoseconds, for the `anchor_max_s` limit only.
+
+    Not the wall clock, and not the clock of a record's `mono`. Means nothing across boots.
+    """
+    return time.monotonic_ns()
 
 
 def _ts_now() -> str:

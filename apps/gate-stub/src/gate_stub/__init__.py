@@ -5,9 +5,14 @@ Takes a cart over HTTP, consults the oracle, writes one decision record through
 `audittrail.Log`, and answers with the line it wrote. There is no answer that is not a
 logged line (I10): a log that refuses is a 503 with an empty body. The serving loop writes a
 heartbeat record every `HEARTBEAT_S` seconds, and a heartbeat the log refuses ends the loop
-and the process. The oracle is a file read
-on every request until the oracle stub arrives in M5; a file the gate cannot read strictly
-is the oracle being down, and every cart is then rejected. Development only: the signer is
+and the process. The same loop anchors the log every `ANCHOR_S` seconds to a
+`FileAnchorSink` in a directory of its own; an anchor that fails is tried again `ANCHOR_S`
+later, and once `ANCHOR_MAX_S` has passed with none the log refuses every decision until
+one succeeds (SPEC §12.1). The sink signs its receipts with a second dev seed, drawn once
+and kept like the gate's; no keyring names it and nothing here verifies with it. The
+oracle is a file read on every request until the oracle stub arrives in M5; a file the
+gate cannot read strictly is the oracle being down, and every cart is then rejected.
+Development only: the signer is
 a `SoftwareSigner` from a seed the stub draws once, when it starts a log, and keeps in a
 file only its owner can read, so that a restarted gate goes on signing its own log; the
 matching keyring is written out for the consumer and the verifier. Anyone who can read
@@ -31,6 +36,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from audittrail.anchor import FileAnchorSink
 from audittrail.keyring import Keyring
 from audittrail.log import DecisionFields, Log, LogUnavailable
 from audittrail.reasons import Reasons
@@ -47,6 +53,13 @@ KID = "gate-dev-1"
 HEARTBEAT_S = 60
 """Seconds after a heartbeat or boot at which the next heartbeat is due; the serving loop
 writes it on its first pass after that. Given to `Log`, so the boot record names it (SPEC §3.4)."""
+SINK_KID = "sink-dev-1"
+ANCHOR_MAX_S = 900
+"""Seconds without an anchor after which the log refuses decisions. Given to `Log`."""
+ANCHOR_S = ANCHOR_MAX_S // 3
+"""Seconds after an anchor attempt, or boot, at which the next is due. When one attempt
+fails, one more is due before `ANCHOR_MAX_S`; the one after that is due at the limit or just
+past it, so two failures in a row mean refused decisions until the third attempt lands."""
 MAX_ORACLE_BYTES = 65536
 """An oracle file longer than this is not read; the gate reads it on every request."""
 MAX_BODY_BYTES = 65536
@@ -72,6 +85,7 @@ class Gate:
         self._log = log
         self._oracle_path = oracle_path
         self._beat_at = _monotonic_s()
+        self._anchor_tried_at = self._beat_at
 
     def decide(self, body: bytes) -> bytes:
         """Log one decision for the request bytes and return the line written, without newline.
@@ -93,6 +107,25 @@ class Gate:
             return
         self._log.heartbeat()
         self._beat_at = now
+
+    def anchor_if_due(self) -> None:
+        """Anchor the log if `ANCHOR_S` has passed since the last attempt, or since boot.
+
+        An attempt the log or the sink refuses is reported on stderr and is not made again
+        for `ANCHOR_S`: a failed attempt can cost a heartbeat record, so this does not try
+        on every pass. It does not end the gate, because the sink being down is survivable
+        for `ANCHOR_MAX_S`; past that `Log.record` refuses every decision until an attempt
+        succeeds. Does not relax that limit, does not start a thread or a timer, and does
+        not catch anything but `LogUnavailable`.
+        """
+        now = _monotonic_s()
+        if now - self._anchor_tried_at < ANCHOR_S:
+            return
+        self._anchor_tried_at = now
+        try:
+            self._log.anchor()
+        except LogUnavailable as e:
+            print(f"gate-stub: anchor failed: {e}", file=sys.stderr, flush=True)
 
 
 def _monotonic_s() -> float:
@@ -327,6 +360,23 @@ def _dev_seed(path: Path, log_id: str, has_log: bool) -> bytes:
     return seed
 
 
+def _sink_seed(path: Path) -> bytes:
+    """Return the seed the file sink signs receipts with: the stored one, or a new one stored.
+
+    Unlike the gate's seed this is not tied to a log: no keyring names its key and nothing
+    verifies a receipt's signature yet (issue #42), so one drawn for a log that already
+    exists breaks nothing today; its receipts are then signed by two keys under one `sink`
+    name. Does not check `AUDITTRAIL_DEV`; `open_gate` has by then. Does not accept a seed file that
+    `_stored_seed` refuses, and keeps no other copy.
+    """
+    stored = _stored_seed(path)
+    if stored is not None:
+        return stored
+    seed = os.urandom(SEED_BYTES)
+    _store_seed(path, seed)
+    return seed
+
+
 def open_gate(
     directory: Path,
     keyring_path: Path,
@@ -335,6 +385,8 @@ def open_gate(
     reasons_path: Path,
     *,
     seed_path: Path,
+    anchor_dir: Path,
+    sink_seed_path: Path,
 ) -> Gate:
     """Find or draw the dev seed, open the log (writing its boot record), return the gate.
 
@@ -358,12 +410,17 @@ def open_gate(
     `oracle_path`:
     the oracle is consulted per request, so a gate can boot while its oracle is down.
     Reads `reasons_path` once, before anything is written: a gate with no readable reasons
-    file does not boot.
+    file does not boot. The log anchors to a `FileAnchorSink` on `anchor_dir`, which signs
+    with the seed at `sink_seed_path`, drawn and stored there if no file is. Nothing is
+    sent to the sink here, and `anchor_dir` is not made or looked at until the first anchor.
     """
     has_log = _holds_a_log(Path(directory), log_id)
     reasons = Reasons.load(reasons_path)
     seed = _dev_seed(Path(seed_path), log_id, has_log)
     signer = SoftwareSigner(KID, seed)
+    sink = FileAnchorSink(
+        Path(anchor_dir), SoftwareSigner(SINK_KID, _sink_seed(Path(sink_seed_path)))
+    )
     if not has_log:
         write_dev_keyring(keyring_path, KID, seed, log_id)
     log = Log(
@@ -372,11 +429,13 @@ def open_gate(
         signer,
         reasons=reasons,
         keyring_path=keyring_path,
+        anchor=sink,
         actor=ACTOR,
         template_hash=TEMPLATE_HASH,
         model_id=MODEL_ID,
         policy_hash=POLICY_HASH,
         heartbeat_s=HEARTBEAT_S,
+        anchor_max_s=ANCHOR_MAX_S,
     )
     return Gate(log, Path(oracle_path))
 
@@ -390,7 +449,7 @@ class _Server(ThreadingHTTPServer):
         self.gate = gate
 
     def service_actions(self) -> None:
-        """Write the heartbeat if one is due. `serve_forever` calls this on every pass.
+        """Write the heartbeat, then anchor, if either is due. `serve_forever` calls this.
 
         It runs in the thread that runs `serve_forever`, at least once per poll interval
         whether or not a request came in. Catches nothing: a `LogUnavailable` leaves
@@ -398,6 +457,7 @@ class _Server(ThreadingHTTPServer):
         Does not call the base class: its `service_actions` does nothing.
         """
         self.gate.heartbeat_if_due()
+        self.gate.anchor_if_due()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -453,8 +513,8 @@ def serve(gate: Gate, port: int) -> _Server:
 def main() -> int:
     """Run the gate and serve until killed, or until a heartbeat cannot be written.
 
-    Reads GATE_LOG_DIR, GATE_KEYRING, GATE_SEED, GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and
-    GATE_PORT.
+    Reads GATE_LOG_DIR, GATE_KEYRING, GATE_SEED, GATE_ANCHOR_DIR, GATE_SINK_SEED,
+    GATE_LOG_ID, GATE_ORACLE, GATE_REASONS and GATE_PORT.
 
     A missing variable is a `KeyError` and no gate. A heartbeat the log refuses is a
     `LogUnavailable` out of `serve_forever`, which this does not catch: the process ends with
@@ -468,6 +528,8 @@ def main() -> int:
         Path(env["GATE_ORACLE"]),
         Path(env["GATE_REASONS"]),
         seed_path=Path(env["GATE_SEED"]),
+        anchor_dir=Path(env["GATE_ANCHOR_DIR"]),
+        sink_seed_path=Path(env["GATE_SINK_SEED"]),
     )
     httpd = serve(gate, int(env["GATE_PORT"]))
     print(

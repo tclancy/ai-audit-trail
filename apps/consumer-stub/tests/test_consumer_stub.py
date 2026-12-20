@@ -39,6 +39,8 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
         tmp_path / "oracle.json",
         REASONS,
         seed_path=tmp_path / "gate.seed",
+        anchor_dir=tmp_path / "anchors",
+        sink_seed_path=tmp_path / "sink.seed",
     )
 
 

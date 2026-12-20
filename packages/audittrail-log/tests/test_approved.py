@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from audittrail.anchor import AnchorReceipt
 from audittrail.approved import (
     Approved,
     Candidate,
@@ -43,6 +44,14 @@ def vector_lines(name: str) -> list[bytes]:
     data = log.read_bytes()
     assert data.endswith(b"\n")
     return data.removesuffix(b"\n").split(b"\n")
+
+
+class UnaskedSink:
+    """A sink for tests that never anchor: asking it fails the test."""
+
+    def append(self, submission: bytes) -> AnchorReceipt:
+        """Fail: nothing in these tests anchors."""
+        raise AssertionError("a test that does not anchor asked the sink")
 
 
 def seed(kid: str) -> bytes:
@@ -754,6 +763,7 @@ def receipt(tmp_path: Path, dev: None) -> Receipt:
         SoftwareSigner("gate-test-1", seed("gate-test-1")),
         reasons=Reasons.load(SPEC / "reasons.txt"),
         keyring_path=SPEC / "vectors" / "keyring.json",
+        anchor=UnaskedSink(),
         actor="spiffe://test.local/gate",
         template_hash="sha256:" + hashlib.sha256(b"test-template-v1").hexdigest(),
         model_id="test-model-1",

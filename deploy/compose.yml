@@ -6,7 +6,9 @@
 # points. Named volumes carry the log and the keyring between the services and nothing
 # else; the host sees neither. A third volume holds the gate's dev seed and is mounted by
 # the gate alone: whoever can read it can sign as the gate, and it is what lets a
-# restarted gate go on with its own log (`make restart`). AUDITTRAIL_DEV=1 is set here
+# restarted gate go on with its own log (`make restart`). The same volume holds the seed
+# the gate's file sink signs receipts with, and a fourth volume holds the receipts; no
+# other service mounts it yet (the verifier reads it from check 8 on). AUDITTRAIL_DEV=1 is set here
 # and nowhere else (SPEC §9.3), so
 # the production posture is the default everywhere outside this file. The explicit networks
 # of SPEC §9.2 arrive with the demo in M5.
@@ -22,6 +24,8 @@ services:
       GATE_LOG_DIR: /log
       GATE_KEYRING: /keyring/keyring.json
       GATE_SEED: /seed/gate.seed
+      GATE_ANCHOR_DIR: /anchors
+      GATE_SINK_SEED: /seed/sink.seed
       GATE_LOG_ID: skeleton
       GATE_ORACLE: /app/deploy/oracle.json
       GATE_REASONS: /app/spec/reasons.txt
@@ -30,6 +34,7 @@ services:
       - log:/log
       - keyring:/keyring
       - seed:/seed
+      - anchors:/anchors
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8080, timeout=2); c.request('GET', '/health'); sys.exit(0 if c.getresponse().status == 200 else 1)"]
       interval: 1s
@@ -66,3 +71,4 @@ volumes:
   log: {}
   keyring: {}
   seed: {}
+  anchors: {}
