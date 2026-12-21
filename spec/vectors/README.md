@@ -8,7 +8,7 @@ Required set: SPEC §11. Seeds: `spec/test-seed.txt` (published, not secret).
 
 One directory per vector:
 
-- `positive/<name>/` — a log a verifier must accept with exit 0.
+- `positive/<name>/` — a log a verifier must accept: no check fails. The exit is 0 only when every check ran. A vector with no `anchors/` is verified without an anchor directory, so check 8 is not run and the exit is 4 (SPEC §5).
 - `negative/<name>/` — a log a verifier must reject with exit 2.
 
 Each vector directory holds:
@@ -18,14 +18,16 @@ Each vector directory holds:
 - `vector.now` — the clock to verify the vector at, in the SPEC §3.1 `ts` form: pass it as `--now`. A fixed-date log is stale against the wall clock (SPEC §5, check 7).
 - exactly one sidecar:
   - `vector.hash` (positive) — one `sha256:<hex>` per record, in log order across files.
-  - `vector.expect` (negative) — `check=<N> exit=2`, where N is the **first** check in SPEC §5 order that fails. Some negatives would also fail later checks.
-- the `anchor` vector also holds `submission.json` (anchor domain, signed by `gate-test-1`) and `anchors/test/<seq:016d>.json`, the sink receipt (anchor-receipt domain, signed by `sink-test-1`), laid out as the sink's object keys (SPEC §3.7).
+  - `vector.expect` (negative) — `check=<N> exit=2`, where N is the **first** check in SPEC §5 order that fails. Some negatives would also fail later checks. A vector that fails check 8 reads `check=8 name=<name> exit=2`, where the name is the one rule of check 8 it breaks: `receipt_invalid`, `fork`, `anchor_unmatched`, `clock_bound` or `anchor_gap`. It breaks no other rule and fails no other check.
+- `boot-config.txt` only when the vector needs its own configuration line (the three that count decisions between anchors, under `anchor_every=3`). Otherwise use `../../boot-config.txt`.
+- `anchors/` only when the vector is about check 8: the anchor directory to give the verifier. Under it, `test/<seq:016d>.json` is the sink receipt for that `seq` (anchor-receipt domain, signed by `sink-test-1`), and `test/<seq:016d>.<n>.json` is a further version at the same sink key, `n` from 1 (SPEC §3.7). A check 8 negative may hold a file there that is not a receipt, or one under a name of neither form; that is its point. A vector with no `anchors/` is verified without an anchor directory.
+- the `anchor` vector also holds `submission.json` (anchor domain, signed by `gate-test-1`).
 
-At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1), `boot-config.txt` (the one configuration line every vector's `boot` records hash, except the `boot-config-mismatch` vector's and the second `boot` record of each `boot-truncated-*` and `boot-count-not-zero` vector, which hashes the same line with another `truncated_bytes` count; pass it as `--boot-config`) and this file. The reasons file is `spec/reasons.txt`.
+At the top level: `keyring.json` (gate-test-1 for all seqs, sink-test-1), `boot-config.txt` (the one configuration line every vector's `boot` records hash, except those of a vector with its own `boot-config.txt`, the `boot-config-mismatch` vector's and the second `boot` record of each `boot-truncated-*` and `boot-count-not-zero` vector, which hashes the same line with another `truncated_bytes` count; pass it as `--boot-config`) and this file. The reasons file is `spec/reasons.txt`.
 
 ## Byte rules
 
-- Every `.jsonl` and `.json` file is canonical lines, each followed by `\n`. Negative vectors break this on purpose.
+- Every `.jsonl` and `.json` file is canonical lines, each followed by `\n`. Negative vectors break this on purpose, in a log file or in a receipt file.
 - A record's hash is `sha256` of the line **without** its `\n`, and includes `sig` (SPEC §3.2).
 - Signatures are over `DOMAIN || JCS(object without its "sig" member)`. This applies to records, anchor submissions, and sink receipts alike.
 - A sink receipt's `sink` field is the sink's `kid` in the keyring.
