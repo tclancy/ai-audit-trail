@@ -21,7 +21,7 @@ Rules:
 - Canonical line construction per SPEC §3.2: JCS(record minus sig) → sign(DOMAIN || body) → insert sig → JCS(full record). Files add `\n`; hashes do not include it.
 - Domains per SPEC §3.3, exactly, including the trailing NUL.
 - Every synthetic value is a constant in this source. There is no randomness and no clock, so CI regeneration is byte-identical.
-- Each negative vector breaks one rule. Its `vector.expect` records the **first** SPEC §5 check, in order, that fails.
+- Each negative vector breaks one rule. Its `vector.expect` records the **first** SPEC §5 check, in order, that fails. A check 8 vector's also records the name of the one check 8 rule it breaks, and `anchors_test.go` holds each to breaking that rule, no other rule of check 8, and no other check.
 
 It grows into `apps/gate-stub-go` in M6.
 

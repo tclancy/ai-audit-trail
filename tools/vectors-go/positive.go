@@ -9,10 +9,13 @@ import (
 
 // allVectors returns every vector of SPEC §11 in a fixed order.
 func (g *generator) allVectors() []vector {
-	return append(g.positiveVectors(), g.negativeVectors()...)
+	all := append(g.positiveVectors(), g.anchorPositives()...)
+	all = append(all, g.negativeVectors()...)
+	return append(all, g.anchorNegatives()...)
 }
 
-// positiveVectors returns the vectors a verifier must accept with exit 0.
+// positiveVectors returns the vectors written before check 8 had any of its
+// own: logs no check refuses, of which only anchor has an anchors directory.
 func (g *generator) positiveVectors() []vector {
 	return []vector{
 		g.genesisBoot(),

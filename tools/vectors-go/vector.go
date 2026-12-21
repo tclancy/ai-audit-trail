@@ -19,6 +19,9 @@ type vector struct {
 	// vectors list their hashes in vector.hash.
 	lines [][]byte
 	check int // negative only: first SPEC §5 check that fails
+	// failure is the name a check 8 negative fails under (issue #90); empty
+	// for every other vector, whose vector.expect carries no name.
+	failure string
 	// now is the clock the verifier is given for this vector (`--now`).
 	now string
 }
@@ -52,6 +55,9 @@ func negative(name string, check int, raw []byte) vector {
 
 // sidecar returns the vector.hash or vector.expect file name and contents.
 func (v vector) sidecar() (string, []byte) {
+	if v.kind == "negative" && v.failure != "" {
+		return "vector.expect", []byte(fmt.Sprintf("check=%d name=%s exit=2\n", v.check, v.failure))
+	}
 	if v.kind == "negative" {
 		return "vector.expect", []byte(fmt.Sprintf("check=%d exit=2\n", v.check))
 	}

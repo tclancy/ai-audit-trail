@@ -90,10 +90,13 @@ def test_positive_vectors_cover_every_record_type(vectors_dir: Path) -> None:
 
 
 def test_every_negative_vector_fails_at_its_expected_check(vectors_dir: Path) -> None:
-    """Checks 1, 2 and 4 are Record's; a vector expecting 5 or 9 must parse cleanly here."""
+    """Checks 1, 2 and 4 are Record's; a vector expecting any other must parse cleanly here.
+
+    A check 8 vector's `vector.expect` also names the rule it breaks; the name is not read here.
+    """
     for vector in vector_dirs(vectors_dir, "negative"):
         expect = (vector / "vector.expect").read_text(encoding="ascii")
-        m = re.fullmatch(r"check=(\d+) exit=2\n", expect)
+        m = re.fullmatch(r"check=(\d+)(?: name=[a-z_]+)? exit=2\n", expect)
         assert m, f"{vector.name}: bad vector.expect {expect!r}"
         want = int(m.group(1))
         got = first_failing_check(log_lines(vector))

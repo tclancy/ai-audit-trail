@@ -49,6 +49,11 @@ type chain struct {
 	// wait is how far ts is ahead of the one-second-per-seq default.
 	wait  time.Duration
 	lines [][]byte
+	// bootID and monoFrom are set by restart: every later record carries
+	// bootID and a mono counted from the record at seq monoFrom. Empty for a
+	// chain that never calls restart, whose records carry bootULID.
+	bootID   string
+	monoFrom int64
 }
 
 // newChain starts an empty log at genesis signed by gate-test-1.
@@ -78,6 +83,9 @@ func (c *chain) next(typ string, specific map[string]any) map[string]any {
 		"canary":        "not_run",
 		"kid":           c.kid,
 		"prev":          c.prev,
+	}
+	if c.bootID != "" {
+		f["boot"], f["mono"] = c.bootID, (c.seq-c.monoFrom)*1_000_000_000
 	}
 	for k, v := range specific {
 		f[k] = v
