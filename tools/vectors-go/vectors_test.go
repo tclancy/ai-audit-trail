@@ -559,9 +559,9 @@ func bootConfigFor(t *testing.T, out, dir string) string {
 }
 
 // bootConfigLine reads the boot-config.txt in dir without its newline.
-func bootConfigLine(t *testing.T, out string) string {
+func bootConfigLine(t *testing.T, dir string) string {
 	t.Helper()
-	data := string(mustRead(t, filepath.Join(out, "boot-config.txt")))
+	data := string(mustRead(t, filepath.Join(dir, "boot-config.txt")))
 	if !strings.HasSuffix(data, "\n") || strings.Count(data, "\n") != 1 {
 		t.Fatalf("boot-config.txt is not one line: %q", data)
 	}

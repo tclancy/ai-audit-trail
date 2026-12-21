@@ -8,7 +8,7 @@ Required set: SPEC §11. Seeds: `spec/test-seed.txt` (published, not secret).
 
 One directory per vector:
 
-- `positive/<name>/` — a log a verifier must accept with exit 0.
+- `positive/<name>/` — a log a verifier must accept: no check fails. The exit is 0 only when every check ran. A vector with no `anchors/` is verified without an anchor directory, so check 8 is not run and the exit is 4 (SPEC §5).
 - `negative/<name>/` — a log a verifier must reject with exit 2.
 
 Each vector directory holds:

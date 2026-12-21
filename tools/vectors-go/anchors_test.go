@@ -170,12 +170,13 @@ func isUnmatched(a anchorDir, objs []map[string]any) bool {
 	return false
 }
 
-// agreed returns the seqs, in order and once each, of the sound receipts the
-// log agrees with: the anchors of the clock and cadence rules.
+// agreed returns, in seq order, the sound receipts the log agrees with: the
+// anchors of the clock and cadence rules. It does not drop a second receipt
+// for one seq; that is a fork, and the two rules read the same record twice.
 func agreed(a anchorDir, lines [][]byte) []sinkReceipt {
 	var out []sinkReceipt
 	for _, r := range a.sound {
-		if r.seq < int64(len(lines)) && r.head == hashOf(lines[r.seq]) && (len(out) == 0 || out[len(out)-1].seq != r.seq) {
+		if r.seq < int64(len(lines)) && r.head == hashOf(lines[r.seq]) {
 			out = append(out, r)
 		}
 	}
@@ -287,7 +288,7 @@ var check8Negatives = map[string]string{
 	"receipt-extra-member": receiptInvalid, "receipt-missing-member": receiptInvalid,
 	"receipt-v-2": receiptInvalid, "receipt-proof-not-empty": receiptInvalid,
 	"receipt-sink-ts-no-instant": receiptInvalid, "receipt-no-newline": receiptInvalid,
-	"receipt-torn": receiptInvalid, "receipt-wrong-key": receiptInvalid,
+	"receipt-cut-short": receiptInvalid, "receipt-wrong-key": receiptInvalid,
 	"receipt-other-log": receiptInvalid, "receipt-version-alone": receiptInvalid,
 	"receipt-bad-file-name": receiptInvalid,
 	"fork-identical":        fork, "fork-same-head": fork, "fork-other-head": fork,
@@ -302,9 +303,9 @@ var check8Negatives = map[string]string{
 // check8Positives is every positive vector that has an anchors directory.
 var check8Positives = []string{
 	"anchor", "anchor-clock-at-limit", "anchor-every-at-limit", "anchor-max-s-at-limit",
-	"anchor-not-adjacent", "anchor-orphan-counts", "anchor-orphan-receipt",
-	"anchor-orphan-then-named", "anchor-quiet-stretch", "anchor-second-file",
-	"anchor-sink-clock-later", "anchor-tail-at-limit",
+	"anchor-not-adjacent", "anchor-second-file", "anchor-sink-clock-later",
+	"anchor-stretch-without-decision", "anchor-tail-at-limit", "anchor-unnamed-counts",
+	"receipt-unnamed", "receipt-unnamed-then-named",
 }
 
 // TestCheck8NegativesBreakExactlyTheirOneRule holds every check 8 negative
@@ -418,11 +419,11 @@ func TestReceiptNegativesAreSignedUnlessTheSignatureIsThePoint(t *testing.T) {
 
 // TestReceiptFileVectorsDifferFromTheSoundReceiptOnlyWhereTheySay pins the
 // vectors whose fault is the file and not the receipt in it: each holds the
-// bytes of the sound receipt of anchor-orphan-receipt, under another name,
+// bytes of the sound receipt of receipt-unnamed, under another name,
 // without its newline, or cut in half.
 func TestReceiptFileVectorsDifferFromTheSoundReceiptOnlyWhereTheySay(t *testing.T) {
 	out := generated(t)
-	sound := mustRead(t, filepath.Join(out, "positive", "anchor-orphan-receipt", "anchors", logID, seqFile(1)))
+	sound := mustRead(t, filepath.Join(out, "positive", "receipt-unnamed", "anchors", logID, seqFile(1)))
 	line := bytes.TrimSuffix(sound, []byte("\n"))
 	cases := map[string]struct {
 		file string
@@ -432,7 +433,7 @@ func TestReceiptFileVectorsDifferFromTheSoundReceiptOnlyWhereTheySay(t *testing.
 		"receipt-version-alone":  {versionFile(1, 1), sound},
 		"receipt-bad-file-name":  {"1.json", sound},
 		"receipt-no-newline":     {seqFile(1), line},
-		"receipt-torn":           {seqFile(1), line[:len(line)/2]},
+		"receipt-cut-short":      {seqFile(1), line[:len(line)/2]},
 		"receipt-outside-window": {seqFile(1), sound},
 	}
 	for name, want := range cases {
@@ -483,6 +484,27 @@ func TestLimitVectorsSitExactlyOnAndOneStepPastEachLimit(t *testing.T) {
 			t.Errorf("%s: %v between the anchored decision and the last, want %v", name, got, want)
 		}
 	}
+	// Which records are anchored: the decision at seq 1 and the last record,
+	// the decision at seq 1 alone, or the last record alone.
+	for name, want := range map[string][2]bool{
+		"positive/anchor-max-s-at-limit": {true, true}, "positive/anchor-tail-at-limit": {true, false},
+		"negative/gap-anchor-max-s": {true, true}, "negative/gap-tail": {true, false},
+		"negative/gap-before-first-anchor": {false, true},
+	} {
+		dir := filepath.Join(out, filepath.FromSlash(name))
+		lines, _ := load(t, dir)
+		a, _ := readAnchors(t, out, dir)
+		var wantSeqs []int64
+		if want[0] {
+			wantSeqs = append(wantSeqs, 1)
+		}
+		if want[1] {
+			wantSeqs = append(wantSeqs, int64(len(lines)-1))
+		}
+		if got := seqsOf(agreed(a, lines)); !reflect.DeepEqual(got, wantSeqs) {
+			t.Errorf("%s: anchored seqs %v of %d records, want %v", name, got, len(lines), wantSeqs)
+		}
+	}
 	_, objs := load(t, filepath.Join(out, "negative", "gap-before-first-anchor"))
 	if got := spanOf(objs, 0, len(objs)-1); got != 900*time.Second+time.Millisecond || objs[len(objs)-1]["type"] != "decision" {
 		t.Errorf("gap-before-first-anchor: %v from genesis to its decision", got)
@@ -501,7 +523,11 @@ func TestLimitVectorsSitExactlyOnAndOneStepPastEachLimit(t *testing.T) {
 				boots++
 			}
 		}
-		if decisions != want || boots != map[bool]int{true: 1, false: 0}[strings.HasSuffix(name, "across-boot")] {
+		wantBoots := 0
+		if strings.HasSuffix(name, "across-boot") {
+			wantBoots = 1
+		}
+		if decisions != want || boots != wantBoots {
 			t.Errorf("%s: %d decisions and %d boot records after the first anchor", name, decisions, boots)
 		}
 		if got := bootConfigFor(t, out, dir); got != everyThreeConfig {
@@ -524,48 +550,48 @@ func TestLimitVectorsSitExactlyOnAndOneStepPastEachLimit(t *testing.T) {
 
 // TestCadencePositivesAreSoundOnlyForTheReasonTheyAreNamedFor takes away the
 // one thing each of three positives stands on and expects a gap: the orphan
-// receipt in the middle of anchor-orphan-counts, and, for the quiet stretch,
+// receipt in the middle of anchor-unnamed-counts, and, for the quiet stretch,
 // the rule that a stretch with no decision in it is no failure (a decision
 // in place of its last heartbeat would be one).
 func TestCadencePositivesAreSoundOnlyForTheReasonTheyAreNamedFor(t *testing.T) {
 	out := generated(t)
-	dir := filepath.Join(out, "positive", "anchor-orphan-counts")
+	dir := filepath.Join(out, "positive", "anchor-unnamed-counts")
 	lines, objs := load(t, dir)
 	a, _ := readAnchors(t, out, dir)
 	seqs := seqsOf(agreed(a, lines))
 	if len(seqs) != 3 || hasGap(seqs, objs, bootConfig) {
-		t.Fatalf("anchor-orphan-counts: anchors %v", seqs)
+		t.Fatalf("anchor-unnamed-counts: anchors %v", seqs)
 	}
 	if objs[seqs[1]]["type"] != "heartbeat" || !hasGap([]int64{seqs[0], seqs[2]}, objs, bootConfig) {
-		t.Error("anchor-orphan-counts: sound without its middle receipt")
+		t.Error("anchor-unnamed-counts: sound without its middle receipt")
 	}
 	for _, o := range objs {
 		if o["type"] == "anchor" {
-			t.Error("anchor-orphan-counts: an anchor record names a receipt")
+			t.Error("anchor-unnamed-counts: an anchor record names a receipt")
 		}
 	}
-	dir = filepath.Join(out, "positive", "anchor-quiet-stretch")
+	dir = filepath.Join(out, "positive", "anchor-stretch-without-decision")
 	lines, objs = load(t, dir)
 	a, _ = readAnchors(t, out, dir)
 	seqs = seqsOf(agreed(a, lines))
 	if len(seqs) != 2 || spanOf(objs, int(seqs[0]), int(seqs[1])) != 1200*time.Second {
-		t.Fatalf("anchor-quiet-stretch: anchors %v", seqs)
+		t.Fatalf("anchor-stretch-without-decision: anchors %v", seqs)
 	}
 	boots := 0
 	for _, o := range objs[seqs[0]+1 : seqs[1]+1] {
 		if o["type"] == "decision" {
-			t.Error("anchor-quiet-stretch: a decision in the stretch")
+			t.Error("anchor-stretch-without-decision: a decision in the stretch")
 		}
 		if o["type"] == "boot" {
 			boots++
 		}
 	}
 	if boots != 1 {
-		t.Errorf("anchor-quiet-stretch: %d boot records in the stretch, want 1", boots)
+		t.Errorf("anchor-stretch-without-decision: %d boot records in the stretch, want 1", boots)
 	}
 	objs[seqs[1]]["type"] = "decision"
 	if !hasGap(seqs, objs, bootConfig) {
-		t.Error("anchor-quiet-stretch: a decision at its end would not be a gap")
+		t.Error("anchor-stretch-without-decision: a decision at its end would not be a gap")
 	}
 }
 
@@ -594,12 +620,12 @@ func TestAnchorRecordVectorsNameWhatTheySay(t *testing.T) {
 		objs[4]["cart_hash"] != head || objs[4]["kid"] != kidGate2 {
 		t.Error("anchor-second-file: the anchored record is not the first of the second file")
 	}
-	dir = filepath.Join(out, "positive", "anchor-orphan-then-named")
+	dir = filepath.Join(out, "positive", "receipt-unnamed-then-named")
 	_, objs = load(t, dir)
 	first, _ := receiptHash(dir, 1)
 	ref, head = receiptHash(dir, 2)
 	if objs[3]["type"] != "anchor" || objs[3]["oracle_ref"] != ref || objs[3]["cart_hash"] != head || first == ref {
-		t.Error("anchor-orphan-then-named: the anchor record does not name the second receipt")
+		t.Error("receipt-unnamed-then-named: the anchor record does not name the second receipt")
 	}
 	for name, want := range map[string][2]bool{
 		"anchor-names-no-receipt": {false, true}, "anchor-cart-hash-mismatch": {true, false},
@@ -618,8 +644,164 @@ func TestAnchorRecordVectorsNameWhatTheySay(t *testing.T) {
 				t.Errorf("%s: oracle_ref and cart_hash agree with the receipt: %v, want %v", name, got, want)
 			}
 		}
-		if anchors != map[bool]int{true: 2, false: 1}[name == "anchor-named-twice"] {
+		wantAnchors := 1
+		if name == "anchor-named-twice" {
+			wantAnchors = 2
+		}
+		if anchors != wantAnchors {
 			t.Errorf("%s: %d anchor records", name, anchors)
 		}
+	}
+}
+
+// differences returns the members of got that are not in want with the same
+// value, and the members of want that got lacks (as nil), leaving sig out.
+func differences(got, want map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range got {
+		if k != "sig" && !reflect.DeepEqual(v, want[k]) {
+			out[k] = v
+		}
+	}
+	for k := range want {
+		if _, has := got[k]; !has && k != "sig" {
+			out[k] = nil
+		}
+	}
+	return out
+}
+
+// TestEachReceiptNegativeDiffersFromTheSoundReceiptInTheNamedMemberOnly
+// compares the members of every receipt whose fault is in its contents with
+// those of the sound receipt of receipt-unnamed. The checker above answers
+// one yes or no for a whole receipt, so it cannot see a second fault beside
+// the first; this can. sig is left out here and pinned by the signature
+// test. It also pins the fault itself: v is 2 and not 3, the ts is one that
+// matches the pattern and names no instant, the 1 ms is 1 ms.
+func TestEachReceiptNegativeDiffersFromTheSoundReceiptInTheNamedMemberOnly(t *testing.T) {
+	out := generated(t)
+	_, sound := onlyReceipt(t, filepath.Join(out, "positive", "receipt-unnamed"))
+	if sound["entry"] != logID+"/"+seqFile(1) || len(sound) != len(receiptMembers) {
+		t.Fatalf("receipt-unnamed: its receipt is %v", sound)
+	}
+	otherHead := hashText(otherHeadText)
+	for name, want := range map[string]map[string]any{
+		"receipt-unsigned": {}, "receipt-record-domain": {}, "receipt-anchor-domain": {},
+		"receipt-unsorted-keys": {}, "receipt-outside-window": {}, "receipt-no-newline": {},
+		"receipt-wrong-key": {}, "receipt-version-alone": {}, "receipt-bad-file-name": {},
+		"receipt-gate-signed":           {"sink": kidGate1},
+		"receipt-unknown-sink":          {"sink": "sink-test-9"},
+		"receipt-changed-after-signing": {"sink_ts": "2026-10-10T00:00:01.501Z"},
+		"receipt-extra-member":          {"note": "x"},
+		"receipt-missing-member":        {"proof": nil},
+		"receipt-v-2":                   {"v": json.Number("2")},
+		"receipt-proof-not-empty":       {"proof": "x"},
+		"receipt-sink-ts-no-instant":    {"sink_ts": "2026-02-30T00:00:01.500Z"},
+		"receipt-other-log":             {"log_id": "other"},
+		"fork-head-mismatch":            {"head": otherHead},
+		"clock-bound":                   {"sink_ts": "2026-10-09T23:59:00.999Z"},
+	} {
+		_, o := onlyReceipt(t, filepath.Join(out, "negative", name))
+		if got := differences(o, sound); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: differs from the sound receipt in %v, want %v", name, got, want)
+		}
+	}
+	_, changed := onlyReceipt(t, filepath.Join(out, "negative", "receipt-changed-after-signing"))
+	if changed["sig"] != sound["sig"] {
+		t.Error("receipt-changed-after-signing: its sig is not the sound receipt's")
+	}
+	noInstant := "2026-02-30T00:00:01.500Z"
+	if !stringRules["ts"].MatchString(noInstant) || isInstant(noInstant) {
+		t.Error("receipt-sink-ts-no-instant: its sink_ts does not match the pattern, or names an instant")
+	}
+	version := func(name, file string) map[string]any {
+		path := filepath.Join(out, "negative", name, "anchors", logID, file)
+		return parse(t, bytes.TrimSuffix(mustRead(t, path), []byte("\n")))
+	}
+	for name, want := range map[string]map[string]any{
+		"fork-identical":  {},
+		"fork-same-head":  {"sink_ts": "2026-10-10T00:00:01.750Z"},
+		"fork-other-head": {"head": otherHead},
+	} {
+		if got := differences(version(name, versionFile(1, 1)), sound); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: its second version differs from the first in %v, want %v", name, got, want)
+		}
+	}
+	lines, _ := load(t, filepath.Join(out, "negative", "fork-past-the-end"))
+	past := version("fork-past-the-end", seqFile(int64(len(lines))))
+	want := map[string]any{
+		"seq": json.Number(fmt.Sprint(len(lines))), "entry": logID + "/" + seqFile(int64(len(lines))),
+		"head": otherHead, "sink_ts": "2026-10-10T00:00:03.500Z",
+	}
+	if got := differences(past, sound); !reflect.DeepEqual(got, want) {
+		t.Errorf("fork-past-the-end: its second receipt differs from the first in %v, want %v", got, want)
+	}
+}
+
+// TestCheck8VectorsStandOnTheTwoBasesOfTheAnchorVector pins the logs the
+// receipt, fork, anchor record and clock vectors are built on. Each starts
+// with the two lines of the committed anchor vector, a genesis boot and an
+// approval. The unnamed base then has one heartbeat and no anchor record;
+// the anchor vector's base then has anchor records only, or for the vector
+// that is about it one decision before the anchor record.
+func TestCheck8VectorsStandOnTheTwoBasesOfTheAnchorVector(t *testing.T) {
+	out := generated(t)
+	base, _ := load(t, filepath.Join(out, "positive", "anchor"))
+	types := func(dir string) string {
+		lines, objs := load(t, dir)
+		if len(lines) < 2 || !bytes.Equal(lines[0], base[0]) || !bytes.Equal(lines[1], base[1]) {
+			t.Errorf("%s: does not start with the anchor vector's two lines", filepath.Base(dir))
+		}
+		var names []string
+		for _, o := range objs[2:] {
+			names = append(names, o["type"].(string))
+		}
+		return strings.Join(names, " ")
+	}
+	named := map[string]string{
+		"positive/anchor": "anchor", "positive/anchor-clock-at-limit": "anchor",
+		"positive/anchor-sink-clock-later": "anchor", "positive/anchor-not-adjacent": "decision anchor",
+		"negative/anchor-names-no-receipt": "anchor", "negative/anchor-cart-hash-mismatch": "anchor",
+		"negative/anchor-named-twice": "anchor anchor",
+	}
+	for name, want := range named {
+		if got := types(filepath.Join(out, filepath.FromSlash(name))); got != want {
+			t.Errorf("%s: after its two base lines come %q, want %q", name, got, want)
+		}
+	}
+	unnamed := []string{"positive/receipt-unnamed", "negative/clock-bound"}
+	for name, failure := range check8Negatives {
+		if failure == receiptInvalid || failure == fork {
+			unnamed = append(unnamed, "negative/"+name)
+		}
+	}
+	if len(unnamed) != 26 {
+		t.Fatalf("%d vectors on the unnamed base, want 26", len(unnamed))
+	}
+	for _, name := range unnamed {
+		if got := types(filepath.Join(out, filepath.FromSlash(name))); got != "heartbeat" {
+			t.Errorf("%s: after its two base lines come %q, want one heartbeat", name, got)
+		}
+	}
+}
+
+// TestEverySoundReceiptNamesItsOwnKeyAsEntry holds entry, which no rule of
+// check 8 compares with anything, to the sink key the receipt is stored at
+// in every positive vector: <log_id>/<seq:016d>.json.
+func TestEverySoundReceiptNamesItsOwnKeyAsEntry(t *testing.T) {
+	out := generated(t)
+	seen := 0
+	for _, name := range check8Positives {
+		files, _ := filepath.Glob(filepath.Join(out, "positive", name, "anchors", logID, "*.json"))
+		for _, f := range files {
+			seen++
+			o := parse(t, bytes.TrimSuffix(mustRead(t, f), []byte("\n")))
+			if o["entry"] != logID+"/"+filepath.Base(f) {
+				t.Errorf("%s: entry %v in %s", name, o["entry"], filepath.Base(f))
+			}
+		}
+	}
+	if seen != 18 {
+		t.Errorf("%d receipts in the positive vectors, want 18", seen)
 	}
 }

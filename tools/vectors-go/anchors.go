@@ -101,11 +101,11 @@ func refused(name, failure string, c *chain, receipts map[string][]byte) vector 
 	return v
 }
 
-// orphan is the base every receipt negative changes one thing in: genesis, a
+// unnamed is the base every receipt negative changes one thing in: genesis, a
 // decision, a heartbeat, and the members of the receipt for the decision.
 // No anchor record names the receipt, so changing its bytes breaks nothing
 // else (SPEC §3.7 allows a receipt no anchor record names).
-func (g *generator) orphan() (*chain, map[string]any) {
+func (g *generator) unnamed() (*chain, map[string]any) {
 	c := g.newChain()
 	c.boot()
 	c.decision(true)
@@ -126,8 +126,8 @@ func (g *generator) named() (*chain, map[string]any, string) {
 // anchorPositives are the logs with an anchor directory that check 8 accepts.
 func (g *generator) anchorPositives() []vector {
 	return []vector{
-		g.orphanReceipt(),
-		g.orphanThenNamed(),
+		g.unnamedReceipt(),
+		g.unnamedThenNamed(),
 		g.anchorNotAdjacent(),
 		g.anchorSecondFile(),
 		g.sinkClock("anchor-clock-at-limit", -clockSkew),
@@ -135,21 +135,21 @@ func (g *generator) anchorPositives() []vector {
 		g.everyThree("anchor-every-at-limit", 3, false),
 		g.maxS("anchor-max-s-at-limit", anchorMax, true),
 		g.maxS("anchor-tail-at-limit", anchorMax, false),
-		g.orphanCounts(),
-		g.quietStretch(),
+		g.unnamedCounts(),
+		g.stretchWithoutDecision(),
 	}
 }
 
-// orphanReceipt is the orphan base as it stands.
-func (g *generator) orphanReceipt() vector {
-	c, f := g.orphan()
-	return anchored("anchor-orphan-receipt", c, map[string][]byte{seqFile(1): concat(g.sinkSigned(f), "\n")})
+// unnamedReceipt is the unnamed base as it stands.
+func (g *generator) unnamedReceipt() vector {
+	c, f := g.unnamed()
+	return anchored("receipt-unnamed", c, map[string][]byte{seqFile(1): concat(g.sinkSigned(f), "\n")})
 }
 
-// orphanThenNamed is the SPEC §3.7 case: a receipt for the decision that no
+// unnamedThenNamed is the SPEC §3.7 case: a receipt for the decision that no
 // anchor record names, a heartbeat, a receipt for the heartbeat, and an
 // anchor record naming the second receipt.
-func (g *generator) orphanThenNamed() vector {
+func (g *generator) unnamedThenNamed() vector {
 	c := g.newChain()
 	c.boot()
 	c.decision(true)
@@ -158,7 +158,7 @@ func (g *generator) orphanThenNamed() vector {
 	f, head := c.headReceipt(), c.prev
 	second := g.sinkSigned(f)
 	c.anchor(head, second)
-	return anchored("anchor-orphan-then-named", c, map[string][]byte{
+	return anchored("receipt-unnamed-then-named", c, map[string][]byte{
 		seqFile(1): first, seqFile(2): concat(second, "\n"),
 	})
 }
@@ -183,7 +183,6 @@ func (g *generator) anchorSecondFile() vector {
 	c.anchor(head, receipt)
 	split := rotationSeq + 1
 	v := anchored("anchor-second-file", c, map[string][]byte{seqFile(int64(split)): concat(receipt, "\n")})
-	delete(v.files, logFileName(0))
 	v.files[logFileName(0)] = jsonl(c.lines[:split])
 	v.files[logFileName(int64(split))] = jsonl(c.lines[split:])
 	v.files["keyring.json"] = concat(g.keyring(rotationWindows()), "\n")
@@ -249,10 +248,10 @@ func (g *generator) maxS(name string, d time.Duration, anchorLast bool) vector {
 	return anchored(name, c, receipts)
 }
 
-// orphanCounts has two anchored decisions 1200 s apart and, 600 s after the
+// unnamedCounts has two anchored decisions 1200 s apart and, 600 s after the
 // first, an anchored heartbeat. No anchor record names any receipt. It is
 // sound only if a receipt that nothing names counts as an anchor.
-func (g *generator) orphanCounts() vector {
+func (g *generator) unnamedCounts() vector {
 	c := g.newChain()
 	c.boot()
 	c.decision(true)
@@ -263,13 +262,13 @@ func (g *generator) orphanCounts() vector {
 	c.idle(600 * time.Second)
 	c.decision(true)
 	receipts[seqFile(c.seq-1)] = g.receiptFile(c)
-	return anchored("anchor-orphan-counts", c, receipts)
+	return anchored("anchor-unnamed-counts", c, receipts)
 }
 
-// quietStretch has an anchored decision and, 1200 s later, an anchored
+// stretchWithoutDecision has an anchored decision and, 1200 s later, an anchored
 // heartbeat, with only heartbeats and one boot record between them: longer
 // than anchor_max_s, and no decision in it (issue #90, question 6).
-func (g *generator) quietStretch() vector {
+func (g *generator) stretchWithoutDecision() vector {
 	c := g.newChain()
 	c.boot()
 	c.decision(true)
@@ -279,7 +278,7 @@ func (g *generator) quietStretch() vector {
 	c.idle(600 * time.Second)
 	c.heartbeat()
 	receipts[seqFile(c.seq-1)] = g.receiptFile(c)
-	return anchored("anchor-quiet-stretch", c, receipts)
+	return anchored("anchor-stretch-without-decision", c, receipts)
 }
 
 // anchorNegatives are the logs with an anchor directory that check 8 refuses.
@@ -289,16 +288,16 @@ func (g *generator) anchorNegatives() []vector {
 	return append(all, g.clockAndGapNegatives()...)
 }
 
-// receiptNegatives are the orphan base with one thing wrong in the receipt
+// receiptNegatives are the unnamed base with one thing wrong in the receipt
 // or in where it is stored. Unless the signature is the point, each receipt
 // is signed by sink-test-1 over its changed members.
 func (g *generator) receiptNegatives() []vector {
 	at := func(name, file string, data []byte) vector {
-		c, _ := g.orphan()
+		c, _ := g.unnamed()
 		return refused(name, receiptInvalid, c, map[string][]byte{file: data})
 	}
 	with := func(change func(map[string]any)) map[string]any {
-		_, f := g.orphan()
+		_, f := g.unnamed()
 		change(f)
 		return f
 	}
@@ -326,7 +325,7 @@ func (g *generator) receiptNegatives() []vector {
 		signed("receipt-proof-not-empty", func(f map[string]any) { f["proof"] = "x" }),
 		signed("receipt-sink-ts-no-instant", func(f map[string]any) { f["sink_ts"] = "2026-02-30T00:00:01.500Z" }),
 		at("receipt-no-newline", seqFile(1), sound),
-		at("receipt-torn", seqFile(1), sound[:len(sound)/2]),
+		at("receipt-cut-short", seqFile(1), sound[:len(sound)/2]),
 		at("receipt-wrong-key", seqFile(2), concat(sound, "\n")),
 		signed("receipt-other-log", func(f map[string]any) { f["log_id"] = "other" }),
 		at("receipt-version-alone", versionFile(1, 1), concat(sound, "\n")),
@@ -334,36 +333,47 @@ func (g *generator) receiptNegatives() []vector {
 	}
 }
 
-// forkNegatives are the orphan base with a second version at the decision's
+// forkNegatives are the unnamed base with a second version at the decision's
 // sink key, or with a receipt the log does not agree with.
 func (g *generator) forkNegatives() []vector {
-	build := func(name string, receipts func(c *chain, f map[string]any) map[string][]byte) vector {
-		c, f := g.orphan()
-		return refused(name, fork, c, receipts(c, f))
-	}
-	file := func(f map[string]any) []byte { return concat(g.sinkSigned(f), "\n") }
-	second := func(change func(map[string]any)) func(*chain, map[string]any) map[string][]byte {
-		return func(_ *chain, f map[string]any) map[string][]byte {
-			first := file(f)
-			change(f)
-			return map[string][]byte{seqFile(1): first, versionFile(1, 1): file(f)}
-		}
-	}
 	return []vector{
-		build("fork-identical", second(func(map[string]any) {})),
-		build("fork-same-head", second(func(f map[string]any) { f["sink_ts"] = "2026-10-10T00:00:01.750Z" })),
-		build("fork-other-head", second(func(f map[string]any) { f["head"] = hashText(otherHeadText) })),
-		build("fork-head-mismatch", func(_ *chain, f map[string]any) map[string][]byte {
-			f["head"] = hashText(otherHeadText)
-			return map[string][]byte{seqFile(1): file(f)}
-		}),
-		build("fork-past-the-end", func(c *chain, f map[string]any) map[string][]byte {
-			first := file(f)
-			f["seq"], f["entry"] = c.seq, fmt.Sprintf("%s/%s", logID, seqFile(c.seq))
-			f["head"], f["sink_ts"] = hashText(otherHeadText), c.lastTSPlus(1500*time.Millisecond)
-			return map[string][]byte{seqFile(1): first, seqFile(c.seq): file(f)}
-		}),
+		g.secondVersion("fork-identical", func(map[string]any) {}),
+		g.secondVersion("fork-same-head", func(f map[string]any) { f["sink_ts"] = "2026-10-10T00:00:01.750Z" }),
+		g.secondVersion("fork-other-head", func(f map[string]any) { f["head"] = hashText(otherHeadText) }),
+		g.forkHeadMismatch(),
+		g.forkPastTheEnd(),
 	}
+}
+
+// secondVersion is the unnamed base with its sound receipt and, as version 1
+// at the same sink key, that receipt after change, signed again.
+func (g *generator) secondVersion(name string, change func(map[string]any)) vector {
+	c, f := g.unnamed()
+	first := concat(g.sinkSigned(f), "\n")
+	change(f)
+	return refused(name, fork, c, map[string][]byte{
+		seqFile(1): first, versionFile(1, 1): concat(g.sinkSigned(f), "\n"),
+	})
+}
+
+// forkHeadMismatch is the unnamed base whose one receipt names a head that
+// is not the hash of the record at its seq.
+func (g *generator) forkHeadMismatch() vector {
+	c, f := g.unnamed()
+	f["head"] = hashText(otherHeadText)
+	return refused("fork-head-mismatch", fork, c, map[string][]byte{seqFile(1): concat(g.sinkSigned(f), "\n")})
+}
+
+// forkPastTheEnd is the unnamed base with its sound receipt and a second
+// receipt for the seq after the log's last record.
+func (g *generator) forkPastTheEnd() vector {
+	c, f := g.unnamed()
+	first := concat(g.sinkSigned(f), "\n")
+	f["seq"], f["entry"] = c.seq, fmt.Sprintf("%s/%s", logID, seqFile(c.seq))
+	f["head"], f["sink_ts"] = hashText(otherHeadText), c.lastTSPlus(1500*time.Millisecond)
+	return refused("fork-past-the-end", fork, c, map[string][]byte{
+		seqFile(1): first, seqFile(c.seq): concat(g.sinkSigned(f), "\n"),
+	})
 }
 
 // unmatchedNegatives are the anchor vector's shape with an anchor record
@@ -396,7 +406,7 @@ func (g *generator) unmatchedNegatives() []vector {
 // receipt's sink_ts, and the five ways a log is longer between anchors than
 // its configuration allows.
 func (g *generator) clockAndGapNegatives() []vector {
-	c, f := g.orphan()
+	c, f := g.unnamed()
 	f["sink_ts"] = "2026-10-09T23:59:00.999Z"
 	clock := refused("clock-bound", clockBound, c, map[string][]byte{seqFile(1): concat(g.sinkSigned(f), "\n")})
 	every := func(name string, acrossBoot bool) vector {

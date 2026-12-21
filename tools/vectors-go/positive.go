@@ -14,7 +14,8 @@ func (g *generator) allVectors() []vector {
 	return append(all, g.anchorNegatives()...)
 }
 
-// positiveVectors returns the vectors a verifier must accept with exit 0.
+// positiveVectors returns the vectors written before check 8 had any of its
+// own: logs no check refuses, of which only anchor has an anchors directory.
 func (g *generator) positiveVectors() []vector {
 	return []vector{
 		g.genesisBoot(),
