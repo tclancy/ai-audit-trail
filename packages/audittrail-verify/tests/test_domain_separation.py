@@ -2,7 +2,7 @@
 
 Every input is a committed file under `spec/`, or a copy of one with `sig` replaced by another
 committed file's `sig`, in a temporary directory. Nothing here signs: a line signed under the
-wrong domain is a vector from `tools/vectors-go` (CLAUDE.md rule 4; issue #21). The other
+wrong domain is a vector from `tools/vectors-go` (AGENTS.md rule 4; issue #21). The other
 domains are spelled here from SPEC §3.3 because the verifier has no reason to know them;
 nothing is imported from `audittrail`.
 """

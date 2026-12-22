@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Canonical bytes for the verifier: SPEC §3.1 bounds, §3.2 round trip, §5 check 1.
 
-The second implementation of canonical form in this repository, by design (CLAUDE.md rule 4);
+The second implementation of canonical form in this repository, by design (AGENTS.md rule 4);
 the vectors keep it in step with `tools/vectors-go`. Within the record alphabet (printable
 ASCII strings, integers JCS prints verbatim, `true`/`false`/`null`, arrays, objects) RFC 8785
 is compact JSON with keys sorted by code point, which is what the standard library writes.
