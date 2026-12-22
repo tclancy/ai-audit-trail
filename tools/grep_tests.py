@@ -67,7 +67,7 @@ SIGNING = [
     r"\bEd25519PrivateKey\b",
 ]
 """Run over the verifier's tests only: they read committed files under `spec/` and never sign
-(CLAUDE.md rule 4; issue #21). A signed line a test needs is a vector from `tools/vectors-go`."""
+(AGENTS.md rule 4; issue #21). A signed line a test needs is a vector from `tools/vectors-go`."""
 
 
 class SpecError(Exception):

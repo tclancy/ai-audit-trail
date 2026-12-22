@@ -1,6 +1,6 @@
 """The verifier's own canonical-bytes and schema rules, checked against the vectors.
 
-This is the second implementation of SPEC §3.1–§3.2 (CLAUDE.md rule 4). The vectors keep it
+This is the second implementation of SPEC §3.1–§3.2 (AGENTS.md rule 4). The vectors keep it
 honest; these tests add the edge cases the vectors do not carry.
 """
 

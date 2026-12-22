@@ -1,6 +1,6 @@
 """The two canonicalizers agree: `audittrail.record` against `audittrail_verify` (rule 4).
 
-Canonical form is implemented twice in this repository on purpose, and CLAUDE.md promises
+Canonical form is implemented twice in this repository on purpose, and AGENTS.md promises
 that the vectors and a property test keep the copies honest. The vectors pin each copy to the
 Go reference at a few dozen points; this file drives generated input through both copies and
 requires the same verdict, the same bytes, and the same SPEC §5 check number. Lines here are

@@ -294,7 +294,7 @@ def test_verifier_test_files_are_the_verifiers_tests_only() -> None:
 
 @pytest.mark.parametrize("pattern", grep_tests.SIGNING)
 def test_the_committed_verifier_tests_never_sign(pattern: str) -> None:
-    """The verifier's tests read `spec/` and sign nothing (CLAUDE.md rule 4), pattern by pattern."""
+    """The verifier's tests read `spec/` and sign nothing (AGENTS.md rule 4), pattern by pattern."""
     assert grep_tests.scan_files(grep_tests.verifier_test_files(), [pattern]) == []
 
 
